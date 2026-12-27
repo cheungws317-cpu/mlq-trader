@@ -108,10 +108,16 @@ class YFinanceProvider(DataProvider):
                 continue
             for s in chunk:
                 try:
-                    df = raw[s] if len(chunk) > 1 else raw
+                    if isinstance(raw.columns, pd.MultiIndex):
+                        if s not in raw.columns.get_level_values(0):
+                            continue
+                        df = raw[s]
+                    else:
+                        df = raw
                     df = normalize_ohlcv(df)
                     if len(df):
-                        df.index = pd.DatetimeIndex(df.index).normalize()
+                        idx = df.index.tz_localize(None) if df.index.tz is not None else df.index
+                        df.index = pd.DatetimeIndex(idx).normalize()
                         out[back[s]] = df
                 except KeyError:
                     continue

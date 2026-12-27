@@ -420,11 +420,25 @@ with tabs[6]:
             daily = provider.get_many_daily(syms, period=bt_period)
             bench = provider.get_many_daily(cfg.data.benchmarks, period=bt_period)
             res = Backtester(cfg, daily, bench).run(start=bt_start or None)
+        if not daily:
+            st.error(f"無法下載任何標的的日線資料：{', '.join(syms)}（請確認代號是否正確與網路連線）。")
+        else:
+            st.success(f"已載入 {len(daily)}/{len(syms)} 檔標的日線資料，觸發訊號 {len(res.signals)} 次，實際成交 {res.stats.get('num_trades', 0)} 筆。")
+            if res.stats.get("num_trades", 0) == 0:
+                st.info(
+                    "本次回測成交 0 筆，常見原因：單一標的在該期間內未同時滿足「日成交金額 ≥ $50M、週波動率 ≥ 3.5%、"
+                    "多頭回調／突破型態與止損 ≤ min(3%, 0.5×ADR)」。建議將「資料長度」改為 `2y`、`3y`，"
+                    "或**留空**直接回測整個股票池（40 檔）。"
+                )
         st.code(res.report())
         if len(res.equity):
             st.line_chart(res.equity.rename("回測權益"))
         if len(res.trades):
+            st.subheader("回測交易明細")
             st.dataframe(res.trades, use_container_width=True)
+        if len(res.signals):
+            with st.expander(f"📋 展開所有偵測到的訊號（含被風控拒絕原因，共 {len(res.signals)} 筆）"):
+                st.dataframe(res.signals, use_container_width=True)
 
 # ------------------------------------------------------------------
 # 8. 交易日誌
