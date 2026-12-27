@@ -260,3 +260,30 @@ def test_regime_planner_and_backtest():
     res = Backtester(cfg, {"SYN": df}, {"QQQ": bull}).run()
     assert len(res.equity) > 0
     assert "目前權益" in res.report()
+
+
+def test_advisor_ranking_and_comparison():
+    from mlq.advisor import build_advice
+
+    cfg = AppConfig()
+    metrics = pd.DataFrame([
+        {"symbol": "CELH", "close": 34.38, "ema9": 34.69, "ema21": 33.90, "ema50": 32.30,
+         "ema150": 32.18, "perf_1m": 20.6, "perf_3m": 22.8, "perf_6m": 15.2, "category": "Leading"},
+        {"symbol": "AXON", "close": 440.53, "ema9": 421.20, "ema21": 398.90, "ema50": 395.12,
+         "ema150": 438.43, "perf_1m": 38.0, "perf_3m": 2.4, "perf_6m": -5.2, "category": "Mediocre"},
+        {"symbol": "NET", "close": 396.92, "ema9": 376.29, "ema21": 354.84, "ema50": 333.63,
+         "ema150": 298.74, "perf_1m": 38.2, "perf_3m": 13.7, "perf_6m": 67.3, "category": "Leading"},
+        {"symbol": "IONQ", "close": 31.02, "ema9": 32.04, "ema21": 30.98, "ema50": 31.57,
+         "ema150": 36.64, "perf_1m": 38.5, "perf_3m": -31.8, "perf_6m": -37.1, "category": "Lagging"},
+    ])
+    setups = [
+        DailySetup("CELH", SetupType.BREAKOUT.value, Side.LONG.value, pd.Timestamp("2026-12-26"),
+                   adr_pct=6.0, score=2.5, display_levels={"pdh": 35.54}, notes=["整理 18 天"]),
+        DailySetup("AXON", SetupType.PULLBACK.value, Side.LONG.value, pd.Timestamp("2026-12-26"),
+                   adr_pct=5.1, score=2.0, display_levels={"zone_low": 437.05, "zone_high": 439.11}, notes=["回調第 4 天"]),
+    ]
+    adv = build_advice(cfg, metrics, setups, metrics, {"score": 3, "multiplier": 1.0, "allow_longs": True})
+    assert adv["ranked"][0].symbol == "CELH"
+    assert "NET" in set(adv["wait_pullback"]["symbol"])
+    assert "IONQ" in set(adv["skip_list"]["symbol"])
+

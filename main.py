@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 from mlq import DISCLAIMER
+from mlq.advisor import build_advice, format_advice_cli
 from mlq.backtest import Backtester
 from mlq.config import load_config
 from mlq.data import load_universe, make_provider
@@ -41,18 +42,20 @@ def cmd_scan(args, cfg):
     eng = TradingEngine(cfg)
     res = eng.run_daily_scan(fetch_mcap=args.mcap)
     print(f"\n=== 市場環境 ===\n{res['regime'].summary()}")
-    print(f"\n=== 強勢股掃描（前 20 檔）===")
-    if len(res["leading"]):
-        cols = [c for c in ["close", "perf_1w", "perf_1m", "adr_pct", "avg_dvol", "rs_score", "category"]
-                if c in res["leading"].columns]
-        print(res["leading"][cols].head(20).to_string())
-    else:
-        print("（無符合條件標的）")
-    print(f"\n=== 明日觀察設置（{len(res['setups'])} 個）===")
-    for s in res["setups"][:20]:
-        print(f"  [{s.setup.upper():8s} {s.side:5s}] {s.symbol:6s} | ADR {s.adr_pct:4.1f}% | "
-              f"{s.display_levels} | {' ; '.join(s.notes)}")
+    reg_dict = eng.journal.get_kv("last_regime")
+    adv = build_advice(cfg, res["metrics"], res["setups"], res["leading"], reg_dict)
+    print("\n" + format_advice_cli(adv))
     print("\n已匯出 TradingView Watchlist → data/scans/tradingview_watchlist.txt")
+
+
+def cmd_advise(args, cfg):
+    import pandas as pd
+    eng = TradingEngine(cfg)
+    scan_dir = Path("data/scans")
+    metrics = pd.read_csv(scan_dir / "metrics.csv") if (scan_dir / "metrics.csv").exists() else pd.DataFrame()
+    leading = pd.read_csv(scan_dir / "leading.csv") if (scan_dir / "leading.csv").exists() else pd.DataFrame()
+    adv = build_advice(cfg, metrics, eng.load_active_setups(), leading, eng.journal.get_kv("last_regime"))
+    print(format_advice_cli(adv))
 
 
 def cmd_gapper(args, cfg):
@@ -168,6 +171,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("scan", help="每日強勢股掃描與日線設置偵測")
     s.add_argument("--mcap", action="store_true", help="同時向 yfinance 抓取市值（較慢）")
     s.set_defaults(func=cmd_scan)
+
+    sub.add_parser("advise", help="依最新掃描結果產出優先買進評比與對比原因").set_defaults(func=cmd_advise)
 
     s = sub.add_parser("gapper", help="盤前跳空掃描與 EP 候選建立")
     s.set_defaults(func=cmd_gapper)

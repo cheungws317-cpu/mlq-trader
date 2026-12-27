@@ -13,6 +13,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from mlq import DISCLAIMER
+from mlq.advisor import build_advice
 from mlq.backtest import Backtester
 from mlq.config import load_config, save_config
 from mlq.data import load_universe, make_provider
@@ -182,22 +183,52 @@ with tabs[3]:
         st.dataframe(g, use_container_width=True)
 
     scan_dir = Path("data/scans")
+    metrics_df = pd.read_csv(scan_dir / "metrics.csv") if (scan_dir / "metrics.csv").exists() else pd.DataFrame()
     leading_df = pd.read_csv(scan_dir / "leading.csv") if (scan_dir / "leading.csv").exists() else pd.DataFrame()
-    if len(leading_df):
-        st.subheader("最新強勢股掃描結果")
-        st.dataframe(leading_df, use_container_width=True)
-
     setups = engine.load_active_setups()
-    if setups:
-        st.subheader(f"待觸發日線設置（{len(setups)}）")
-        st.dataframe(pd.DataFrame([{
-            "symbol": s.symbol, "setup": s.setup, "side": s.side,
-            "adr%": round(s.adr_pct, 1), "levels": str(s.display_levels), "notes": " | ".join(s.notes),
-        } for s in setups]), use_container_width=True)
+    regime = engine.journal.get_kv("last_regime")
 
-    # 內嵌 TradingView 圖表（優先列出待觸發設置與強勢股）
+    # 🧭 策略決策建議（直接告訴你優先看哪檔、和其他比較與原因）
+    if len(metrics_df) or setups:
+        advice = build_advice(cfg, metrics_df, setups, leading_df, regime)
+        st.subheader("🧭 策略決策建議（依 Martin Luk × Qullamaggie 規則自動評比）")
+        st.info(advice["summary"])
+
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        if advice["ranked"]:
+            st.markdown("#### 🎯 明日優先關注排名（有符合買法設置，等盤中觸發才買）")
+            for r in advice["ranked"]:
+                with st.container(border=True):
+                    head_col, stat_col = st.columns([3, 1])
+                    head_col.markdown(
+                        f"### {medals.get(r.rank, '🔹')} #{r.rank} `{r.symbol}` — "
+                        f"`{' + '.join(s.upper() for s in r.setups)}` ｜ {r.trend_label}"
+                    )
+                    stat_col.metric("綜合評分", f"{r.score:.1f}", f"止損上限 ≤ {r.stop_cap_pct}%")
+                    st.markdown(f"**盤中觸發條件**：{r.trigger_text}")
+                    st.markdown("**入選原因**：" + "；".join(r.reasons))
+                    if r.cautions:
+                        st.warning("**注意風險**：" + "；".join(r.cautions))
+
+        c_wait, c_skip = st.columns(2)
+        with c_wait:
+            st.markdown("#### ⏳ 強勢但乖離過大（勿追高，等 3~7 天回調）")
+            if len(advice["wait_pullback"]):
+                st.dataframe(advice["wait_pullback"], use_container_width=True, hide_index=True)
+            else:
+                st.caption("目前無過度乖離標的。")
+        with c_skip:
+            st.markdown("#### 🚫 建議跳過（空頭反彈／低於主要均線）")
+            if len(advice["skip_list"]):
+                st.dataframe(advice["skip_list"], use_container_width=True, hide_index=True)
+            else:
+                st.caption("目前無需跳過之反彈股。")
+    else:
+        advice = {"ranked": []}
+
+    # 內嵌 TradingView 圖表（依評比優先順序排列）
     st.subheader("📈 TradingView 即時圖表（預載 EMA 9 / 21 / 50）")
-    chart_syms: list[str] = []
+    chart_syms: list[str] = [r.symbol for r in advice["ranked"]]
     for s in setups:
         if s.symbol not in chart_syms:
             chart_syms.append(s.symbol)
@@ -210,12 +241,27 @@ with tabs[3]:
             chart_syms.append(bench)
 
     tc1, tc2, tc3 = st.columns([2, 2, 1])
-    picked = tc1.selectbox("快速選擇標的（設置 / 強勢股 / 大盤）", chart_syms, index=0)
+    picked = tc1.selectbox("快速選擇標的（依優先順序：#1 設置 → 強勢股 → 大盤）", chart_syms, index=0)
     custom = tc2.text_input("或手動輸入代號（例如 NASDAQ:NVDA）", value="")
     tf_map = {"日線 (D)": "D", "1 小時 (60m)": "60", "15 分 (15m)": "15", "5 分 (5m)": "5", "1 分 (1m)": "1"}
     tf_label = tc3.selectbox("週期", list(tf_map.keys()), index=0)
     active_sym = custom.strip().upper() or picked
     render_tv_chart(active_sym, interval=tf_map[tf_label], height=600)
+
+    with st.expander("📋 展開原始掃描數據與所有設置明細"):
+        if len(leading_df):
+            st.subheader("最新強勢股掃描結果（原始數據）")
+            front = [c for c in ["symbol", "category", "rs_score", "close", "perf_1w", "perf_1m",
+                                 "perf_3m", "perf_6m", "adr_pct", "ema9", "ema21", "ema50", "ema150"]
+                     if c in leading_df.columns]
+            rest = [c for c in leading_df.columns if c not in front]
+            st.dataframe(leading_df[front + rest], use_container_width=True)
+        if setups:
+            st.subheader(f"待觸發日線設置明細（{len(setups)}）")
+            st.dataframe(pd.DataFrame([{
+                "symbol": s.symbol, "setup": s.setup, "side": s.side,
+                "adr%": round(s.adr_pct, 1), "levels": str(s.display_levels), "notes": " | ".join(s.notes),
+            } for s in setups]), use_container_width=True)
 
     st.subheader("TradingView Watchlist 匯入 / 匯出")
     if (scan_dir / "tradingview_watchlist.txt").exists():
