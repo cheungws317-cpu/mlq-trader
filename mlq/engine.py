@@ -53,14 +53,29 @@ class TradingEngine:
     # 1. 每日選股掃描 + 市場環境 + 日線設置準備 [規則 三、四、六]
     # ------------------------------------------------------------------
     def run_daily_scan(self, symbols: list[str] | None = None,
-                       fetch_mcap: bool = False) -> dict:
-        syms = symbols or load_universe(self.cfg.scanner.universe_file)
+                       fetch_mcap: bool = False, use_tv_us: bool | None = None,
+                       tv_limit: int = 300) -> dict:
+        use_tv = self.cfg.scanner.use_tradingview_screener if use_tv_us is None else use_tv_us
+        mcaps: dict[str, float] | None = None
+        exchanges: dict[str, str] = {}
+        if symbols is not None:
+            syms = symbols
+            scope = f"指定標的 ({len(syms)} 檔)"
+        elif use_tv:
+            tv_df = self.scanner.tradingview_leading_scan(limit=tv_limit)
+            syms = list(tv_df["symbol"].astype(str))
+            mcaps = dict(zip(tv_df["symbol"], tv_df["market_cap"]))
+            exchanges = dict(zip(tv_df["symbol"], tv_df["exchange"]))
+            scope = f"全美股 TradingView Screener（NYSE/NASDAQ/AMEX 初篩 {len(syms)} 檔）"
+        else:
+            syms = load_universe(self.cfg.scanner.universe_file)
+            scope = f"自訂股票池 {self.cfg.scanner.universe_file} ({len(syms)} 檔)"
         if not syms:
-            raise ValueError(f"股票池為空，請檢查 {self.cfg.scanner.universe_file}")
+            raise ValueError("掃描股票池為空（全美股初篩無符合標的或 universe.txt 為空）")
         daily = self.provider.get_many_daily(syms, period="1y")
         metrics = self.scanner.compute_metrics(daily)
-        mcaps = ({s: self.provider.get_market_cap(s) for s in metrics.index}
-                 if fetch_mcap else None)
+        if mcaps is None and fetch_mcap:
+            mcaps = {s: self.provider.get_market_cap(s) for s in metrics.index}
         leading = self.scanner.leading_scan(metrics, mcaps)
         breadth = self.scanner.breadth(metrics)
         total = max(sum(breadth.values()), 1)
@@ -79,7 +94,7 @@ class TradingEngine:
 
         # 儲存至日誌與匯出 TradingView watchlist
         groups = self.scanner.watchlist_groups(metrics, leading)
-        tv_txt = export_tradingview_watchlist(groups)
+        tv_txt = export_tradingview_watchlist(groups, exchanges or None)
         out_dir = Path("data/scans")
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "tradingview_watchlist.txt").write_text(tv_txt, encoding="utf-8")
@@ -95,26 +110,42 @@ class TradingEngine:
         })
         self.journal.set_kv("active_setups", [self._setup_to_dict(s) for s in setups])
         self.journal.set_kv("last_breadth", breadth)
+        self.journal.set_kv("last_scan_scope", scope)
 
         self.notifier.send(
             "每日掃描完成",
-            f"掃描 {len(metrics)} 檔 | Leading {breadth[LEADING]} / Mediocre {breadth['Mediocre']} / "
+            f"範圍：{scope}\n掃描 {len(metrics)} 檔 | Leading {breadth[LEADING]} / Mediocre {breadth['Mediocre']} / "
             f"Lagging {breadth[LAGGING]}\n符合強勢條件：{len(leading)} 檔 | 日線設置：{len(setups)} 個\n"
             f"{regime.summary()}",
         )
         return {"metrics": metrics, "leading": leading, "breadth": breadth,
-                "regime": regime, "setups": setups, "tv_watchlist": tv_txt}
+                "regime": regime, "setups": setups, "tv_watchlist": tv_txt, "scope": scope}
 
-    def run_gapper_scan(self, symbols: list[str] | None = None) -> pd.DataFrame:
+    def run_gapper_scan(self, symbols: list[str] | None = None,
+                        use_tv_us: bool | None = None) -> pd.DataFrame:
         """盤前跳空掃描 [規則 3.2]，並自動把 EP 候選加入當日觀察設置。"""
-        syms = symbols or load_universe(self.cfg.scanner.universe_file)
+        use_tv = self.cfg.scanner.use_tradingview_screener if use_tv_us is None else use_tv_us
+        quotes: dict[str, float] = {}
+        if symbols is not None:
+            syms = symbols
+        elif use_tv:
+            tv_g = self.scanner.tradingview_gapper_scan(limit=100)
+            syms = list(tv_g["symbol"].astype(str))
+            for _, r in tv_g.iterrows():
+                px = r.get("premarket_close") or r.get("close")
+                if pd.notna(px):
+                    quotes[str(r["symbol"])] = float(px)
+        else:
+            syms = load_universe(self.cfg.scanner.universe_file)
+        if not syms:
+            return pd.DataFrame()
         daily = self.provider.get_many_daily(syms, period="6mo")
         metrics = self.scanner.compute_metrics(daily)
-        quotes = {}
         for s in metrics.index:
-            q = self.provider.get_quote(s)
-            if q is not None:
-                quotes[s] = q
+            if s not in quotes:
+                q = self.provider.get_quote(s)
+                if q is not None:
+                    quotes[s] = q
         gappers = self.scanner.gapper_scan(metrics, quotes)
         if len(gappers):
             ep_setups = self.load_active_setups()

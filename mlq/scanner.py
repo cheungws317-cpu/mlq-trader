@@ -135,26 +135,82 @@ class Scanner:
     # ------------------------------------------------------------------
     def tradingview_leading_scan(self, limit: int = 300) -> pd.DataFrame:
         """
-        選用：透過非官方套件 `tradingview-screener`（pip install tradingview-screener）
-        直接查詢 TradingView Screener。TradingView 無 EMA21 欄位，以 EMA20 近似，
-        之後再由本系統以日線重新驗證 21 EMA。此套件非官方、可能隨時失效。
+        全美股（NYSE / NASDAQ / AMEX）TradingView Screener 初篩 [規則 3.1]：
+          - 市值 ≥ min_market_cap（預設 $100M）
+          - 日成交金額 ≥ min_dollar_volume（預設 $50M）
+          - 近一週波動率 ≥ min_weekly_volatility_pct（預設 3.5%）
+          - 收盤價 > EMA20（TradingView 無 EMA21，之後會以日線精確重驗 21 EMA）
+        直接使用 requests 呼叫 TradingView 公開掃描端點，免裝額外套件。
         """
-        try:
-            from tradingview_screener import Query, col  # type: ignore
-        except ImportError as exc:
-            raise RuntimeError("請先 pip install tradingview-screener") from exc
-        lc = self.cfg.scanner.leading
-        _, df = (Query()
-                 .select("name", "close", "volume", "market_cap_basic", "Value.Traded",
-                         "Volatility.W", "EMA20", "change", "Perf.W", "Perf.1M", "Perf.3M")
-                 .where(col("market_cap_basic") >= lc.min_market_cap,
-                        col("Value.Traded") >= lc.min_dollar_volume,
-                        col("Volatility.W") >= lc.min_weekly_volatility_pct,
-                        col("close") > col("EMA20"))
-                 .order_by("Perf.1M", ascending=False)
-                 .limit(limit)
-                 .get_scanner_data())
-        return df
+        import requests
+
+        lc, sc = self.cfg.scanner.leading, self.cfg.scanner
+        cols = ["name", "exchange", "close", "market_cap_basic", "Value.Traded",
+                "Volatility.W", "Perf.W", "Perf.1M", "Perf.3M", "Perf.6M"]
+        payload = {
+            "filter": [
+                {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
+                {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
+                {"left": "close", "operation": "egreater", "right": sc.min_price},
+                {"left": "market_cap_basic", "operation": "egreater", "right": lc.min_market_cap},
+                {"left": "Value.Traded", "operation": "egreater", "right": lc.min_dollar_volume},
+                {"left": "Volatility.W", "operation": "egreater", "right": lc.min_weekly_volatility_pct},
+                {"left": "close", "operation": "greater", "right": "EMA20"},
+            ],
+            "options": {"lang": "en"},
+            "markets": ["america"],
+            "symbols": {"query": {"types": []}, "tickers": []},
+            "columns": cols,
+            "sort": {"sortBy": "Perf.1M", "sortOrder": "desc"},
+            "range": [0, int(limit)],
+        }
+        resp = requests.post("https://scanner.tradingview.com/america/scan", json=payload, timeout=20)
+        resp.raise_for_status()
+        rows = [item["d"] for item in resp.json().get("data", [])]
+        if not rows:
+            return pd.DataFrame(columns=cols)
+        df = pd.DataFrame(rows, columns=cols)
+        df = df.rename(columns={
+            "name": "symbol", "market_cap_basic": "market_cap",
+            "Value.Traded": "dvol", "Volatility.W": "wvol_pct",
+            "Perf.W": "perf_1w", "Perf.1M": "perf_1m", "Perf.3M": "perf_3m", "Perf.6M": "perf_6m",
+        })
+        return df.drop_duplicates(subset=["symbol"])
+
+    def tradingview_gapper_scan(self, limit: int = 100) -> pd.DataFrame:
+        """
+        全美股（NYSE / NASDAQ / AMEX）盤前／開盤跳空初篩 [規則 3.2]：
+          - 跳空幅度 ≥ min_gap_pct（預設 4%）
+          - 成交金額 ≥ min_dollar_volume（預設 $100M）
+        之後會再用日線驗證 ADR > 5% 並標記 EP 候選（≥ 10%）。
+        """
+        import requests
+
+        gc, sc = self.cfg.scanner.gapper, self.cfg.scanner
+        cols = ["name", "exchange", "close", "premarket_close", "premarket_change", "gap",
+                "Value.Traded", "market_cap_basic"]
+        payload = {
+            "filter": [
+                {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
+                {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
+                {"left": "close", "operation": "egreater", "right": sc.min_price},
+                {"left": "Value.Traded", "operation": "egreater", "right": gc.min_dollar_volume},
+                {"left": "gap", "operation": "egreater", "right": gc.min_gap_pct},
+            ],
+            "options": {"lang": "en"},
+            "markets": ["america"],
+            "symbols": {"query": {"types": []}, "tickers": []},
+            "columns": cols,
+            "sort": {"sortBy": "gap", "sortOrder": "desc"},
+            "range": [0, int(limit)],
+        }
+        resp = requests.post("https://scanner.tradingview.com/america/scan", json=payload, timeout=20)
+        resp.raise_for_status()
+        rows = [item["d"] for item in resp.json().get("data", [])]
+        if not rows:
+            return pd.DataFrame(columns=cols)
+        df = pd.DataFrame(rows, columns=cols).rename(columns={"name": "symbol"})
+        return df.drop_duplicates(subset=["symbol"])
 
 
 def rs_breadth_series(ind: dict[str, pd.DataFrame]) -> pd.DataFrame:

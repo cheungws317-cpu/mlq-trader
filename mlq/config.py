@@ -80,7 +80,7 @@ class ScannerConfig:
     dollar_volume_lookback: int = 20
     adr_lookback: int = 20
     universe_file: str = "config/universe.txt"
-    use_tradingview_screener: bool = False  # 使用非官方 tradingview-screener 套件
+    use_tradingview_screener: bool = True   # True = 全美股 TradingView Screener 初篩
 
 
 @dataclass

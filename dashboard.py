@@ -172,15 +172,30 @@ with tabs[2]:
 # 4. 選股掃描與 TradingView Watchlist
 # ------------------------------------------------------------------
 with tabs[3]:
+    scope_choice = st.radio(
+        "掃描範圍",
+        ["🇺🇸 全美股（TradingView Screener 初篩 NYSE/NASDAQ/AMEX）", "📁 自訂名單（config/universe.txt）"],
+        index=0 if cfg.scanner.use_tradingview_screener else 1,
+        horizontal=True,
+    )
+    use_tv_us = scope_choice.startswith("🇺🇸")
+
     col_a, col_b = st.columns(2)
-    if col_a.button("🚀 執行每日強勢股掃描"):
-        with st.spinner("掃描中..."):
-            res = engine.run_daily_scan()
-        st.success(f"完成！符合強勢條件 {len(res['leading'])} 檔，日線設置 {len(res['setups'])} 個。")
+    if col_a.button("🚀 執行每日強勢股掃描", type="primary"):
+        with st.spinner("正在掃描全美股並精算 EMA/AVWAP/買法設置（約 15~40 秒）..." if use_tv_us else "掃描中..."):
+            res = engine.run_daily_scan(use_tv_us=use_tv_us)
+        st.success(f"完成！範圍：{res['scope']}｜符合強勢條件 {len(res['leading'])} 檔，日線設置 {len(res['setups'])} 個。")
     if col_b.button("⚡ 執行盤前跳空掃描"):
-        with st.spinner("抓取盤前報價..."):
-            g = engine.run_gapper_scan()
-        st.dataframe(g, use_container_width=True)
+        with st.spinner("抓取盤前跳空報價..."):
+            g = engine.run_gapper_scan(use_tv_us=use_tv_us)
+        if len(g):
+            st.dataframe(g, use_container_width=True)
+        else:
+            st.info("目前無符合條件之跳空股。")
+
+    last_scope = engine.journal.get_kv("last_scan_scope")
+    if last_scope:
+        st.caption(f"最近一次掃描範圍：**{last_scope}**")
 
     scan_dir = Path("data/scans")
     metrics_df = pd.read_csv(scan_dir / "metrics.csv") if (scan_dir / "metrics.csv").exists() else pd.DataFrame()

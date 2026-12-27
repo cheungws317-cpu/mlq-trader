@@ -45,7 +45,7 @@ scanner:
   dollar_volume_lookback: 20
   adr_lookback: 20
   universe_file: config/universe.txt
-  use_tradingview_screener: false
+  use_tradingview_screener: true  # true = 全美股 TradingView Screener 初篩；false = 僅掃 universe.txt
 
 signals:
   pullback:

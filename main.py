@@ -40,7 +40,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 
 def cmd_scan(args, cfg):
     eng = TradingEngine(cfg)
-    res = eng.run_daily_scan(fetch_mcap=args.mcap)
+    use_tv = False if args.universe else (True if args.us else None)
+    res = eng.run_daily_scan(fetch_mcap=args.mcap, use_tv_us=use_tv)
+    print(f"\n=== 掃描範圍：{res['scope']} ===")
     print(f"\n=== 市場環境 ===\n{res['regime'].summary()}")
     reg_dict = eng.journal.get_kv("last_regime")
     adv = build_advice(cfg, res["metrics"], res["setups"], res["leading"], reg_dict)
@@ -60,7 +62,8 @@ def cmd_advise(args, cfg):
 
 def cmd_gapper(args, cfg):
     eng = TradingEngine(cfg)
-    df = eng.run_gapper_scan()
+    use_tv = False if args.universe else (True if args.us else None)
+    df = eng.run_gapper_scan(use_tv_us=use_tv)
     if df.empty:
         print("無符合條件之盤前跳空股。")
         return
@@ -168,13 +171,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-c", "--config", default="config/config.yaml", help="YAML 設定檔路徑")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("scan", help="每日強勢股掃描與日線設置偵測")
-    s.add_argument("--mcap", action="store_true", help="同時向 yfinance 抓取市值（較慢）")
+    s = sub.add_parser("scan", help="每日強勢股掃描與日線設置偵測（預設全美股 TradingView Screener）")
+    s.add_argument("--mcap", action="store_true", help="同時向 yfinance 抓取市值（僅自訂名單時需要）")
+    s.add_argument("--us", action="store_true", help="強制掃描全美股（TradingView Screener）")
+    s.add_argument("--universe", action="store_true", help="只掃描 config/universe.txt 自訂名單")
     s.set_defaults(func=cmd_scan)
 
     sub.add_parser("advise", help="依最新掃描結果產出優先買進評比與對比原因").set_defaults(func=cmd_advise)
 
     s = sub.add_parser("gapper", help="盤前跳空掃描與 EP 候選建立")
+    s.add_argument("--us", action="store_true", help="掃描全美股跳空")
+    s.add_argument("--universe", action="store_true", help="只掃描 config/universe.txt")
     s.set_defaults(func=cmd_gapper)
 
     s = sub.add_parser("watch", help="盤中輪詢進場訊號與出場提醒")
