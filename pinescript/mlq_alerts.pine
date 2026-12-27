@@ -1,0 +1,137 @@
+//@version=5
+// ============================================================================
+// MLQ Entry Alerts — 三種核心買法（Pullback / Breakout / EP）Webhook 腳本
+// 適用圖表：1m / 5m / 15m 分鐘圖（搭配日線趨勢過濾）
+// 設定 Alert 時：條件選「Any alert() function call」，Webhook URL 填
+//   https://<你的網域>/webhook/tradingview
+// ⚠️ 僅供教育與研究用途，建議搭配後端 manual 人工確認模式使用。
+// ============================================================================
+indicator("MLQ Entry Alerts (Webhook)", overlay=true)
+
+passphrase    = input.string("CHANGE-ME", "Webhook Passphrase（須與 config.yaml 一致）")
+enablePB      = input.bool(true,  "方法 1：回調買入 Pullback")
+enableBO      = input.bool(true,  "方法 2：突破買入 Breakout (PDH / ORH)")
+enableEP      = input.bool(true,  "方法 3：EP 跳空（等假跌破後反轉）")
+maxStopPct    = input.float(3.0,  "止損硬上限 %", step=0.25)
+maxFromLodPct = input.float(3.0,  "回調避免追高：距 LOD 上限 %", step=0.25)
+epMinGapPct   = input.float(10.0, "EP 最小跳空 %", step=1.0)
+epMinRvol     = input.float(2.0,  "EP 最小相對量能", step=0.5)
+
+// --- 日線參考資料（無未來函數：取昨日已完成日 K） ---
+[dClose1, dHigh1, dLow1, dEma9, dEma21, dEma50, dAdr, dAvgVol] = request.security(
+    syminfo.tickerid, "D",
+    [close[1], high[1], low[1], ta.ema(close, 9)[1], ta.ema(close, 21)[1],
+     ta.ema(close, 50)[1], (ta.sma(high / low, 20)[1] - 1.0) * 100.0, ta.sma(volume, 20)[1]],
+    lookahead=barmerge.lookahead_on
+)
+
+trendUp   = dEma9 > dEma21 and dClose1 > dEma50
+stopLimit = math.min(maxStopPct, 0.5 * dAdr)
+
+// --- 當日追蹤（LOD、開盤區間 ORH/ORL、當日累積量） ---
+isNewDay = ta.change(time("D")) != 0
+var float lod       = na
+var float dayOpen   = na
+var float orHigh    = na
+var float orLow     = na
+var float cumVol    = 0.0
+var int   dayBars   = 0
+var bool  pbTouched = false
+var bool  epUndercut = false
+var bool  firedToday = false
+
+if isNewDay
+    lod        := low
+    dayOpen    := open
+    orHigh     := high
+    orLow      := low
+    cumVol     := volume
+    dayBars    := 1
+    pbTouched  := false
+    epUndercut := false
+    firedToday := false
+else
+    lod     := math.min(lod, low)
+    cumVol  += volume
+    dayBars += 1
+    // 前 5 分鐘開盤區間
+    if dayBars * timeframe.multiplier <= 5
+        orHigh := math.max(orHigh, high)
+        orLow  := math.min(orLow, low)
+
+// --- 止損選擇：優先 LOD，過遠改前一根低點，超上限則放棄 [規則 五] ---
+f_pick_stop(entryPx) =>
+    float st = na
+    string kind = ""
+    float pctLod = (entryPx - lod) / entryPx * 100.0
+    float pctBar = (entryPx - low[1]) / entryPx * 100.0
+    if pctLod > 0 and pctLod <= stopLimit
+        st := lod - syminfo.mintick
+        kind := "LOD"
+    else if pctBar > 0 and pctBar <= stopLimit
+        st := low[1] - syminfo.mintick
+        kind := "TRIGGER_BAR"
+    [st, kind]
+
+// --- 1. 方法 1：回調買入（急跌碰 9/21 EMA 支撐後漲過前一根高點） ---
+tol = 0.25 * dAdr / 100.0 * dClose1
+supportHigh = math.max(dEma9, dEma21)
+supportLow  = math.min(dEma9, dEma21)
+if low <= supportHigh + tol and low >= supportLow - 0.5 * dAdr / 100.0 * dClose1
+    pbTouched := true
+pbTrigger = enablePB and trendUp and pbTouched and dayBars >= 2 and high > high[1] and
+            ((close / lod - 1.0) * 100.0 <= maxFromLodPct)
+
+// --- 2. 方法 2：突破買入（貼近 9 EMA 收窄後過 PDH 或 ORH） ---
+nearEma9  = math.abs(dClose1 / dEma9 - 1.0) * 100.0 <= 0.6 * dAdr
+pdhCross  = dayOpen <= dHigh1 and ta.crossover(high, dHigh1)
+orhCross  = dayBars * timeframe.multiplier > 5 and ta.crossover(high, orHigh)
+boTrigger = enableBO and trendUp and nearEma9 and (pdhCross or orhCross)
+
+// --- 3. 方法 3：EP 跳空（≥10% + 放量，2025 偏好等砸破 ORL 後再漲過前一根高點） ---
+gapPct    = (dayOpen / dClose1 - 1.0) * 100.0
+elapsedM  = math.max(dayBars * timeframe.multiplier, 1)
+estRvol   = dAvgVol > 0 ? (cumVol / dAvgVol) / (elapsedM / 390.0) : 0.0
+if dayBars * timeframe.multiplier > 5 and low < orLow
+    epUndercut := true
+epTrigger = enableEP and gapPct >= epMinGapPct and estRvol >= epMinRvol and
+            epUndercut and lod > dClose1 and high > high[1]
+
+// --- 依優先順序發送 Webhook JSON（每檔每日最多一次） ---
+f_send(setupName, reasonTxt) =>
+    [st, kind] = f_pick_stop(close)
+    if not na(st)
+        msg = '{"passphrase":"' + passphrase +
+              '","symbol":"' + syminfo.ticker +
+              '","setup":"' + setupName +
+              '","side":"long","entry":' + str.tostring(close, format.mintick) +
+              ',"stop":' + str.tostring(st, format.mintick) +
+              ',"stop_type":"' + kind +
+              '","adr_pct":' + str.tostring(dAdr, "#.##") +
+              ',"timeframe":"' + timeframe.period +
+              '","reason":"' + reasonTxt + '"}'
+        alert(msg, alert.freq_once_per_bar)
+        true
+    else
+        false
+
+bool firedPb = false
+bool firedBo = false
+bool firedEp = false
+
+if not firedToday
+    if pbTrigger
+        firedPb := f_send("pullback", "TV Pullback 碰支撐後漲過前一根高點")
+        firedToday := firedPb
+    else if boTrigger
+        firedBo := f_send("breakout", pdhCross ? "TV Breakout 突破 PDH" : "TV Breakout 突破 ORH")
+        firedToday := firedBo
+    else if epTrigger
+        firedEp := f_send("ep", "TV EP 跳空假跌破後反轉")
+        firedToday := firedEp
+
+plotshape(firedPb, "Pullback", shape.triangleup, location.belowbar, color.lime,   size=size.small, text="PB")
+plotshape(firedBo, "Breakout", shape.triangleup, location.belowbar, color.aqua,   size=size.small, text="BO")
+plotshape(firedEp, "EP",       shape.triangleup, location.belowbar, color.yellow, size=size.small, text="EP")
+plot(dHigh1, "PDH", color=color.new(color.white, 60), style=plot.style_circles)
+plot(orHigh, "ORH", color=color.new(color.aqua,  50), style=plot.style_linebr)

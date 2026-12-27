@@ -1,0 +1,75 @@
+//@version=5
+// ============================================================================
+// MLQ Indicators — Martin Luk × Qullamaggie 專用圖表指標 [規則 二]
+// 只包含：日線 EMA 9/21/50/150、Anchored VWAP、ADR(20)%、成交金額（Dollar Volume）
+// 刻意不使用 RSI / MACD / KD 等震盪指標。
+// ⚠️ 僅供教育與研究用途，過去績效不代表未來，交易有重大虧損風險。
+// ============================================================================
+indicator("MLQ Indicators (EMA + AVWAP + ADR/DVol)", overlay=true)
+
+showEma150  = input.bool(true,  "顯示 150 EMA（後期加入）")
+adrLen      = input.int(20,     "ADR 天數", minval=5)
+dvolLen     = input.int(20,     "成交金額均線天數", minval=5)
+anchorTime  = input.time(timestamp("2025-01-02 09:30"), "手動 AVWAP 錨定日（催化劑/缺口日）")
+autoGapAvwap = input.bool(true, "自動從最近一次放量跳空（≥4%）錨定 AVWAP")
+
+// --- 日線 EMA 9 / 21 / 50 / 150（在分鐘圖上仍顯示日線 EMA） ---
+dEma9   = request.security(syminfo.tickerid, "D", ta.ema(close, 9),   lookahead=barmerge.lookahead_off)
+dEma21  = request.security(syminfo.tickerid, "D", ta.ema(close, 21),  lookahead=barmerge.lookahead_off)
+dEma50  = request.security(syminfo.tickerid, "D", ta.ema(close, 50),  lookahead=barmerge.lookahead_off)
+dEma150 = request.security(syminfo.tickerid, "D", ta.ema(close, 150), lookahead=barmerge.lookahead_off)
+
+plot(dEma9,   "EMA 9",   color=color.new(color.aqua, 0),   linewidth=1)
+plot(dEma21,  "EMA 21",  color=color.new(color.orange, 0), linewidth=2)
+plot(dEma50,  "EMA 50",  color=color.new(color.purple, 0), linewidth=2)
+plot(showEma150 ? dEma150 : na, "EMA 150", color=color.new(color.gray, 20), linewidth=2)
+
+// --- 手動 Anchored VWAP ---
+var float sumPV = na
+var float sumV  = na
+if time >= anchorTime and (na(time[1]) or time[1] < anchorTime)
+    sumPV := hlc3 * volume
+    sumV  := volume
+else if not na(sumPV)
+    sumPV += hlc3 * volume
+    sumV  += volume
+manualAvwap = sumV > 0 ? sumPV / sumV : na
+plot(manualAvwap, "Manual AVWAP", color=color.new(color.yellow, 0), linewidth=2, style=plot.style_linebr)
+
+// --- 自動放量跳空 AVWAP（日線有效） ---
+dGapPct  = (open / close[1] - 1.0) * 100.0
+dAvgVol  = ta.sma(volume, 50)[1]
+isGapDay = timeframe.isdaily and dGapPct >= 4.0 and volume >= 1.5 * dAvgVol
+var float gPV = na
+var float gV  = na
+if autoGapAvwap
+    if isGapDay
+        gPV := hlc3 * volume
+        gV  := volume
+    else if not na(gPV)
+        gPV += hlc3 * volume
+        gV  += volume
+gapAvwap = gV > 0 ? gPV / gV : na
+plot(autoGapAvwap ? gapAvwap : na, "Gap AVWAP", color=color.new(color.lime, 20), linewidth=2, style=plot.style_linebr)
+
+// --- ADR(20)% 與日均成交金額（Qullamaggie 公式） ---
+dAdr   = request.security(syminfo.tickerid, "D", (ta.sma(high / low, adrLen) - 1.0) * 100.0, lookahead=barmerge.lookahead_off)
+dDvol  = request.security(syminfo.tickerid, "D", ta.sma(close * volume, dvolLen), lookahead=barmerge.lookahead_off)
+dWvol  = request.security(syminfo.tickerid, "D", ta.sma((high - low) / low * 100.0, 5), lookahead=barmerge.lookahead_off)
+
+// --- 右上角資訊面板 ---
+var table info = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 25), border_width=1)
+if barstate.islast
+    maxStop = math.min(3.0, 0.5 * dAdr)
+    table.cell(info, 0, 0, "ADR(20)", text_color=color.white)
+    table.cell(info, 1, 0, str.tostring(dAdr, "#.##") + "%", text_color=dAdr >= 5 ? color.lime : color.white)
+    table.cell(info, 0, 1, "止損上限", text_color=color.white)
+    table.cell(info, 1, 1, str.tostring(maxStop, "#.##") + "%", text_color=color.yellow)
+    table.cell(info, 0, 2, "20D 成交金額", text_color=color.white)
+    table.cell(info, 1, 2, "$" + str.tostring(dDvol / 1e6, "#.#") + "M", text_color=dDvol >= 5e7 ? color.lime : color.silver)
+    table.cell(info, 0, 3, "週波動率", text_color=color.white)
+    table.cell(info, 1, 3, str.tostring(dWvol, "#.##") + "%", text_color=dWvol >= 3.5 ? color.lime : color.silver)
+    table.cell(info, 0, 4, "均線結構", text_color=color.white)
+    stacked = dEma9 > dEma21 and dEma21 > dEma50 and close > dEma21
+    table.cell(info, 1, 4, stacked ? "多頭排列" : (close > dEma21 ? "> 21 EMA" : "< 21 EMA"),
+               text_color=stacked ? color.lime : (close > dEma21 ? color.orange : color.red))

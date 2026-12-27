@@ -1,0 +1,72 @@
+//@version=5
+// ============================================================================
+// MLQ Watchlist Scanner — TradingView 圖表內掃描面板 [規則 三]
+// 同時檢查多檔標的之 Leading 條件（> 21 EMA、日成交金額 ≥ $50M、週波動率 ≥ 3.5%）
+// 與 Gapper / EP 條件（ADR > 5%、成交金額 > $100M、跳空 %），並分級 Leading/Mediocre/Lagging。
+// ⚠️ TradingView 單一腳本最多 40 次 request.security 呼叫，故此面板支援 15 檔自訂標的；
+//    全市場掃描建議用 TradingView Screener 匯出 Watchlist 再匯入 Python 系統。
+// ============================================================================
+indicator("MLQ Scanner Table (15 Symbols)", overlay=true)
+
+minDvolLead = input.float(50.0,  "Leading 最小日成交金額 ($M)") * 1e6
+minWvolLead = input.float(3.5,   "Leading 最小週波動率 %")
+minAdrGap   = input.float(5.0,   "Gapper 最小 ADR %")
+minDvolGap  = input.float(100.0, "Gapper 最小成交金額 ($M)") * 1e6
+
+s01 = input.symbol("NASDAQ:NVDA", "1")
+s02 = input.symbol("NASDAQ:AMD",  "2")
+s03 = input.symbol("NASDAQ:AVGO", "3")
+s04 = input.symbol("NASDAQ:PLTR", "4")
+s05 = input.symbol("NASDAQ:APP",  "5")
+s06 = input.symbol("NASDAQ:META", "6")
+s07 = input.symbol("NASDAQ:TSLA", "7")
+s08 = input.symbol("NASDAQ:CRWD", "8")
+s09 = input.symbol("NYSE:ANET",   "9")
+s10 = input.symbol("NYSE:VRT",    "10")
+s11 = input.symbol("NASDAQ:HOOD", "11")
+s12 = input.symbol("NASDAQ:COIN", "12")
+s13 = input.symbol("NASDAQ:MSTR", "13")
+s14 = input.symbol("NYSE:RDDT",   "14")
+s15 = input.symbol("NASDAQ:RKLB", "15")
+
+f_scan() =>
+    e9    = ta.ema(close, 9)
+    e21   = ta.ema(close, 21)
+    e50   = ta.ema(close, 50)
+    adr   = (ta.sma(high / low, 20) - 1.0) * 100.0
+    dvol  = ta.sma(close * volume, 20)
+    wvol  = ta.sma((high - low) / low * 100.0, 5)
+    perfM = (close / close[21] - 1.0) * 100.0
+    gap   = (open / close[1] - 1.0) * 100.0
+    isLead = close > e21 and dvol >= minDvolLead and wvol >= minWvolLead
+    isGap  = math.abs(gap) >= 4.0 and adr > minAdrGap and dvol >= minDvolGap
+    tier   = (e9 > e21 and e21 > e50 and close > e21) ? 2 : (close < e50 ? 0 : 1)
+    [close, perfM, adr, dvol, gap, isLead, isGap, tier]
+
+var table tbl = table.new(position.bottom_right, 7, 16, bgcolor=color.new(color.black, 20), border_width=1)
+
+f_row(idx, sym) =>
+    [c, pm, adr, dv, gap, isL, isG, tier] = request.security(sym, "D", f_scan(), lookahead=barmerge.lookahead_off)
+    if barstate.islast
+        tTxt = tier == 2 ? "Leading" : (tier == 1 ? "Mediocre" : "Lagging")
+        tCol = tier == 2 ? color.lime : (tier == 1 ? color.orange : color.red)
+        table.cell(tbl, 0, idx, sym, text_color=color.white, text_size=size.tiny)
+        table.cell(tbl, 1, idx, str.tostring(pm, "#.#") + "%", text_color=pm > 0 ? color.lime : color.red, text_size=size.tiny)
+        table.cell(tbl, 2, idx, str.tostring(adr, "#.#") + "%", text_color=adr >= 5 ? color.aqua : color.white, text_size=size.tiny)
+        table.cell(tbl, 3, idx, "$" + str.tostring(dv / 1e6, "#") + "M", text_color=color.silver, text_size=size.tiny)
+        table.cell(tbl, 4, idx, str.tostring(gap, "#.#") + "%", text_color=math.abs(gap) >= 10 ? color.yellow : color.white, text_size=size.tiny)
+        table.cell(tbl, 5, idx, isL ? "LEAD✓" : (isG ? "GAP✓" : "-"), text_color=isL ? color.lime : color.yellow, text_size=size.tiny)
+        table.cell(tbl, 6, idx, tTxt, text_color=tCol, text_size=size.tiny)
+
+if barstate.islast
+    table.cell(tbl, 0, 0, "標的", text_color=color.yellow, text_size=size.tiny)
+    table.cell(tbl, 1, 0, "1M%",  text_color=color.yellow, text_size=size.tiny)
+    table.cell(tbl, 2, 0, "ADR%", text_color=color.yellow, text_size=size.tiny)
+    table.cell(tbl, 3, 0, "DVol", text_color=color.yellow, text_size=size.tiny)
+    table.cell(tbl, 4, 0, "Gap%", text_color=color.yellow, text_size=size.tiny)
+    table.cell(tbl, 5, 0, "掃描", text_color=color.yellow, text_size=size.tiny)
+    table.cell(tbl, 6, 0, "分級", text_color=color.yellow, text_size=size.tiny)
+
+f_row(1,  s01), f_row(2,  s02), f_row(3,  s03), f_row(4,  s04), f_row(5,  s05)
+f_row(6,  s06), f_row(7,  s07), f_row(8,  s08), f_row(9,  s09), f_row(10, s10)
+f_row(11, s11), f_row(12, s12), f_row(13, s13), f_row(14, s14), f_row(15, s15)
