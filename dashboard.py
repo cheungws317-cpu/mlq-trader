@@ -5,10 +5,12 @@ MLQ Trader Streamlit 儀表板 [規則 7.1 / 7.3]
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from mlq import DISCLAIMER
 from mlq.backtest import Backtester
@@ -25,6 +27,42 @@ CONFIG_PATH = "config/config.yaml"
 st.set_page_config(page_title="MLQ Trader | Martin Luk × Qullamaggie", layout="wide")
 st.title("MLQ Trader — Martin Luk × Qullamaggie 半自動交易系統")
 st.warning(DISCLAIMER)
+
+
+def render_tv_chart(symbol: str, interval: str = "D", height: int = 560) -> None:
+    """內嵌 TradingView Advanced Chart，預載 EMA 9 / 21 / 50（不使用 RSI/MACD/KD）。"""
+    sym = symbol.strip().upper()
+    if not sym:
+        return
+    widget_cfg = {
+        "autosize": True,
+        "symbol": sym,
+        "interval": interval,
+        "timezone": "America/New_York",
+        "theme": "dark",
+        "style": "1",
+        "locale": "zh_TW",
+        "allow_symbol_change": True,
+        "calendar": False,
+        "hide_side_toolbar": False,
+        "studies": [
+            {"id": "MAExp@tv-basicstudies", "inputs": {"length": 9}},
+            {"id": "MAExp@tv-basicstudies", "inputs": {"length": 21}},
+            {"id": "MAExp@tv-basicstudies", "inputs": {"length": 50}},
+        ],
+        "support_host": "https://www.tradingview.com",
+    }
+    html = f"""
+    <div class="tradingview-widget-container" style="height:{height}px;width:100%;">
+      <div class="tradingview-widget-container__widget" style="height:calc(100% - 24px);width:100%;"></div>
+      <script type="text/javascript"
+        src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
+        {json.dumps(widget_cfg)}
+      </script>
+    </div>
+    """
+    components.html(html, height=height)
+
 
 cfg = load_config(CONFIG_PATH)
 engine = TradingEngine(cfg)
@@ -98,6 +136,8 @@ with tabs[1]:
                 engine.orders.reject(plan.id, "儀表板人工拒絕")
                 st.warning(f"已拒絕 {plan.id}")
                 st.rerun()
+            with st.expander(f"📈 查看 {plan.signal.symbol} TradingView 圖表（確認進場點與止損）"):
+                render_tv_chart(plan.signal.symbol, interval="5", height=480)
 
 # ------------------------------------------------------------------
 # 3. 持倉管理
@@ -124,6 +164,8 @@ with tabs[2]:
             if c4.button("市價全平", key=f"cl_{p.id}"):
                 engine.orders.apply_exit(p, ExitAction("exit_all", "儀表板手動平倉"))
                 st.rerun()
+            with st.expander(f"📈 查看 {p.symbol} TradingView 日線圖（9/21 EMA 移動止損）"):
+                render_tv_chart(p.symbol, interval="D", height=480)
 
 # ------------------------------------------------------------------
 # 4. 選股掃描與 TradingView Watchlist
@@ -140,9 +182,10 @@ with tabs[3]:
         st.dataframe(g, use_container_width=True)
 
     scan_dir = Path("data/scans")
-    if (scan_dir / "leading.csv").exists():
+    leading_df = pd.read_csv(scan_dir / "leading.csv") if (scan_dir / "leading.csv").exists() else pd.DataFrame()
+    if len(leading_df):
         st.subheader("最新強勢股掃描結果")
-        st.dataframe(pd.read_csv(scan_dir / "leading.csv"), use_container_width=True)
+        st.dataframe(leading_df, use_container_width=True)
 
     setups = engine.load_active_setups()
     if setups:
@@ -151,6 +194,28 @@ with tabs[3]:
             "symbol": s.symbol, "setup": s.setup, "side": s.side,
             "adr%": round(s.adr_pct, 1), "levels": str(s.display_levels), "notes": " | ".join(s.notes),
         } for s in setups]), use_container_width=True)
+
+    # 內嵌 TradingView 圖表（優先列出待觸發設置與強勢股）
+    st.subheader("📈 TradingView 即時圖表（預載 EMA 9 / 21 / 50）")
+    chart_syms: list[str] = []
+    for s in setups:
+        if s.symbol not in chart_syms:
+            chart_syms.append(s.symbol)
+    if len(leading_df) and "symbol" in leading_df.columns:
+        for sym in leading_df["symbol"].astype(str):
+            if sym not in chart_syms:
+                chart_syms.append(sym)
+    for bench in ("QQQ", "IWM"):
+        if bench not in chart_syms:
+            chart_syms.append(bench)
+
+    tc1, tc2, tc3 = st.columns([2, 2, 1])
+    picked = tc1.selectbox("快速選擇標的（設置 / 強勢股 / 大盤）", chart_syms, index=0)
+    custom = tc2.text_input("或手動輸入代號（例如 NASDAQ:NVDA）", value="")
+    tf_map = {"日線 (D)": "D", "1 小時 (60m)": "60", "15 分 (15m)": "15", "5 分 (5m)": "5", "1 分 (1m)": "1"}
+    tf_label = tc3.selectbox("週期", list(tf_map.keys()), index=0)
+    active_sym = custom.strip().upper() or picked
+    render_tv_chart(active_sym, interval=tf_map[tf_label], height=600)
 
     st.subheader("TradingView Watchlist 匯入 / 匯出")
     if (scan_dir / "tradingview_watchlist.txt").exists():
