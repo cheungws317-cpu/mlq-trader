@@ -166,6 +166,30 @@ def cmd_backtest(args, cfg):
     print(f"\n回測明細已輸出至 {out}/")
 
 
+def cmd_options(args, cfg):
+    from mlq.options import (
+        OptionEvalConfig,
+        compare_multi_symbol_options,
+        compare_stock_vs_options,
+        fetch_option_candidates,
+    )
+    eng = TradingEngine(cfg)
+    eq = eng.broker.get_equity()
+    syms = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+    ocfg = OptionEvalConfig(min_dte=args.min_dte, max_dte=args.max_dte)
+    if len(syms) == 1:
+        chain = fetch_option_candidates(syms[0], side=args.side, opt_cfg=ocfg)
+        comp = compare_stock_vs_options(chain, eq, cfg.risk.risk_per_trade_pct,
+                                        args.stop_pct, side=args.side, opt_cfg=ocfg)
+        print(comp["summary"], "\n")
+        if len(comp["table"]):
+            print(comp["table"].to_string(index=False))
+    else:
+        df = compare_multi_symbol_options(syms, eq, cfg.risk.risk_per_trade_pct,
+                                          side=args.side, opt_cfg=ocfg)
+        print(df.to_string(index=False) if len(df) else "無法取得期權資料。")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="MLQ Trader — Martin Luk × Qullamaggie 風格半自動交易系統")
     p.add_argument("-c", "--config", default="config/config.yaml", help="YAML 設定檔路徑")
@@ -223,6 +247,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--end", default=None, help="回測結束日 YYYY-MM-DD")
     s.add_argument("--out", default="data/backtest", help="輸出資料夾")
     s.set_defaults(func=cmd_backtest)
+
+    s = sub.add_parser("options", help="正股 vs 期權比較，或多檔候選股期權橫向比較")
+    s.add_argument("symbols", help="單一標的（如 NVDA）或多檔逗號分隔（如 CELH,AXON,NET）")
+    s.add_argument("--side", default="long", choices=["long", "short"])
+    s.add_argument("--stop-pct", type=float, default=2.5, help="假設正股止損距離 %")
+    s.add_argument("--min-dte", type=int, default=25)
+    s.add_argument("--max-dte", type=int, default=90)
+    s.set_defaults(func=cmd_options)
     return p
 
 

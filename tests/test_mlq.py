@@ -287,3 +287,29 @@ def test_advisor_ranking_and_comparison():
     assert "NET" in set(adv["wait_pullback"]["symbol"])
     assert "IONQ" in set(adv["skip_list"]["symbol"])
 
+
+def test_options_bs_and_comparison():
+    from mlq.options import bs_price_greeks, compare_stock_vs_options
+
+    # Put-Call Parity 驗證：C - P = S - K * exp(-rT)
+    s, k, t, iv, r = 100.0, 100.0, 45 / 365.0, 0.50, 0.045
+    c = bs_price_greeks(s, k, t, iv, r, "call")
+    p = bs_price_greeks(s, k, t, iv, r, "put")
+    assert 0.45 < c["delta"] < 0.60
+    assert c["theta"] < 0 and c["vega"] > 0
+    assert math.isclose(c["price"] - p["price"], s - k * math.exp(-r * t), abs_tol=1e-4)
+
+    # 正股 vs 期權比較表
+    chain = pd.DataFrame([
+        {"symbol": "NVDA", "type": "CALL", "expiration": "2027-02-19", "dte": 50,
+         "strike": 100.0, "bucket": "ATM (平衡型)", "spot": 100.0, "bid": 6.9, "ask": 7.1,
+         "mid": 7.0, "contract_cost": 700.0, "spread_pct": 2.86, "oi": 2500, "volume": 400,
+         "iv_pct": 48.0, "hv20_pct": 45.0, "iv_hv": 1.07, "delta": 0.54,
+         "theta_day": -0.08, "theta_pct_day": 1.14, "vega": 0.14, "leverage": 7.7, "score": 88.0},
+    ])
+    comp = compare_stock_vs_options(chain, equity=50_000.0, risk_pct=0.5, stop_pct=2.5, side="long")
+    assert len(comp["table"]) == 2
+    assert "正股 (Stock)" in set(comp["table"]["方案"])
+    assert "NVDA" in comp["summary"]
+
+

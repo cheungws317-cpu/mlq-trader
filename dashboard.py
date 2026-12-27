@@ -19,6 +19,12 @@ from mlq.config import load_config, save_config
 from mlq.data import load_universe, make_provider
 from mlq.engine import TradingEngine
 from mlq.models import ExitAction
+from mlq.options import (
+    OptionEvalConfig,
+    compare_multi_symbol_options,
+    compare_stock_vs_options,
+    fetch_option_candidates,
+)
 from mlq.performance import compute_stats, max_drawdown, target_path
 from mlq.planner import EdgeAssumption, monte_carlo, plan_report
 from mlq.watchlist import export_tradingview_watchlist, parse_tradingview_watchlist
@@ -70,7 +76,7 @@ engine = TradingEngine(cfg)
 
 tabs = st.tabs([
     "📊 績效總覽", "✅ 待確認訂單", "💼 持倉管理", "🔍 選股掃描與觀察名單",
-    "🎯 目標規劃器", "🧪 回測", "📓 交易日誌", "⚙️ 參數設定",
+    "📐 期權比較", "🎯 目標規劃器", "🧪 回測", "📓 交易日誌", "⚙️ 參數設定",
 ])
 
 # ------------------------------------------------------------------
@@ -291,9 +297,66 @@ with tabs[3]:
         st.success(f"已更新股票池 {cfg.scanner.universe_file}（共 {sum(len(v) for v in groups.values())} 檔）")
 
 # ------------------------------------------------------------------
-# 5. 目標規劃器
+# 5. 期權比較（正股 vs ITM/ATM/OTM 期權 + 多檔橫向比較）
 # ------------------------------------------------------------------
 with tabs[4]:
+    st.subheader("📐 期權比較（嚴守 1R 風險、流動性與 IV/HV 檢核）")
+    st.caption(
+        "比較「直接買正股」與「波段期權（預設 25~90 DTE）」的買賣價差 (Spread%)、未平倉量 (OI)、"
+        "IV/HV、每日 Theta 衰減，以及當正股達 +3R / +5R 時的預估報酬。若單口成本遠超 1R 或價差過大，系統會提醒改買正股。"
+    )
+
+    opt_ranked = [r.symbol for r in advice["ranked"]] if advice.get("ranked") else []
+    default_multi = ",".join(opt_ranked[:5]) if opt_ranked else "NVDA,PLTR,APP,NET,CELH"
+    stop_map = {r.symbol: r.stop_cap_pct for r in advice["ranked"]} if advice.get("ranked") else {}
+    eq_now = engine.broker.get_equity()
+
+    oc1, oc2, oc3, oc4 = st.columns(4)
+    opt_side = oc1.selectbox("方向", ["long", "short"], format_func=lambda x: "做多 (Call)" if x == "long" else "做空 (Put)")
+    min_dte = int(oc2.number_input("最短到期天數 (DTE)", value=25, min_value=7, max_value=180))
+    max_dte = int(oc3.number_input("最長到期天數 (DTE)", value=90, min_value=14, max_value=365))
+    hold_days = int(oc4.number_input("模擬達標持倉天數 (扣 Theta)", value=10, min_value=1, max_value=60))
+    opt_cfg = OptionEvalConfig(min_dte=min_dte, max_dte=max_dte, hold_days_sim=hold_days)
+
+    st.markdown("#### 1️⃣ 多檔候選股期權橫向比較（直接看哪檔最適合用期權）")
+    multi_in = st.text_input("比較標的（逗號分隔，預設帶入最新掃描前 5 檔）", value=default_multi)
+    if st.button("⚖️ 開始多檔期權比較", type="primary"):
+        syms_m = [s.strip().upper() for s in multi_in.split(",") if s.strip()][:10]
+        with st.spinner(f"正在抓取 {len(syms_m)} 檔即時選擇權鏈與計算 Greeks..."):
+            mdf = compare_multi_symbol_options(syms_m, eq_now, cfg.risk.risk_per_trade_pct,
+                                               stop_pct_map=stop_map, side=opt_side, opt_cfg=opt_cfg)
+        if len(mdf):
+            st.dataframe(mdf, use_container_width=True, hide_index=True)
+        else:
+            st.warning("無法取得期權資料，請確認標的代號與網路連線。")
+
+    st.divider()
+    st.markdown("#### 2️⃣ 單一標的深度比較：正股 vs ITM / ATM / OTM 期權")
+    s_opts = opt_ranked + [s for s in ["NVDA", "PLTR", "APP", "NET", "CELH", "AXON", "QQQ"] if s not in opt_ranked]
+    sc1, sc2, sc3 = st.columns([2, 2, 1])
+    pick_sym = sc1.selectbox("選擇標的", s_opts, index=0, key="opt_pick")
+    custom_sym = sc2.text_input("或手動輸入代號", value="", key="opt_custom")
+    target_sym = custom_sym.strip().upper() or pick_sym
+    default_stop = float(stop_map.get(target_sym, 2.5))
+    stop_in = sc3.number_input("假設正股止損 %", value=default_stop, min_value=0.5, max_value=5.0, step=0.25)
+
+    if st.button(f"🔍 分析 {target_sym} 正股 vs 期權"):
+        with st.spinner(f"正在抓取 {target_sym} 選擇權鏈並進行 Black-Scholes 模擬..."):
+            chain = fetch_option_candidates(target_sym, side=opt_side, opt_cfg=opt_cfg)
+            comp = compare_stock_vs_options(chain, eq_now, cfg.risk.risk_per_trade_pct,
+                                            stop_in, side=opt_side, opt_cfg=opt_cfg)
+        st.info(comp["summary"])
+        if len(comp["table"]):
+            st.markdown("##### 📊 正股 vs 各類型最佳合約對照表")
+            st.dataframe(comp["table"], use_container_width=True, hide_index=True)
+        if len(chain):
+            with st.expander(f"📋 展開 {target_sym} 所有篩選合約明細（共 {len(chain)} 檔，依品質分排序）"):
+                st.dataframe(chain, use_container_width=True, hide_index=True)
+
+# ------------------------------------------------------------------
+# 6. 目標規劃器
+# ------------------------------------------------------------------
+with tabs[5]:
     c1, c2, c3, c4 = st.columns(4)
     p_cap = c1.number_input("本金 ($)", value=float(cfg.account.initial_capital), min_value=500.0, step=1000.0)
     p_tgt = c2.number_input("目標報酬率 (%)", value=float(cfg.account.target_return_pct), min_value=5.0, step=25.0)
@@ -311,9 +374,9 @@ with tabs[4]:
     st.json(mc)
 
 # ------------------------------------------------------------------
-# 6. 回測
+# 7. 回測
 # ------------------------------------------------------------------
-with tabs[5]:
+with tabs[6]:
     b1, b2, b3 = st.columns(3)
     bt_syms = b1.text_input("回測標的（留空則用 universe.txt）", value="")
     bt_period = b2.selectbox("資料長度", ["1y", "2y", "3y", "5y"], index=1)
@@ -332,9 +395,9 @@ with tabs[5]:
             st.dataframe(res.trades, use_container_width=True)
 
 # ------------------------------------------------------------------
-# 7. 交易日誌
+# 8. 交易日誌
 # ------------------------------------------------------------------
-with tabs[6]:
+with tabs[7]:
     st.subheader("已平倉交易（含進出場理由與 R 倍數）")
     st.dataframe(engine.journal.closed_trades_df(), use_container_width=True)
     st.subheader("歷史訊號")
@@ -343,9 +406,9 @@ with tabs[6]:
     st.dataframe(engine.journal.fills_df(), use_container_width=True)
 
 # ------------------------------------------------------------------
-# 8. 參數設定
+# 9. 參數設定
 # ------------------------------------------------------------------
-with tabs[7]:
+with tabs[8]:
     with st.form("cfg_form"):
         st.subheader("帳戶與目標")
         s1, s2, s3 = st.columns(3)
