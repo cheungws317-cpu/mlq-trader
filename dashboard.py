@@ -24,6 +24,7 @@ from mlq.options import (
     compare_multi_symbol_options,
     compare_stock_vs_options,
     fetch_option_candidates,
+    scan_us_market_options,
 )
 from mlq.performance import compute_stats, max_drawdown, target_path
 from mlq.planner import EdgeAssumption, monte_carlo, plan_report
@@ -318,9 +319,35 @@ with tabs[4]:
     hold_days = int(oc4.number_input("模擬達標持倉天數 (扣 Theta)", value=10, min_value=1, max_value=60))
     opt_cfg = OptionEvalConfig(min_dte=min_dte, max_dte=max_dte, hold_days_sim=hold_days)
 
-    st.markdown("#### 1️⃣ 多檔候選股期權橫向比較（直接看哪檔最適合用期權）")
+    st.markdown("#### 1️⃣ 🇺🇸 全美股期權掃描（TradingView 全美股初篩 → 平行掃描選擇權鏈排名）")
+    u1, u2, u3 = st.columns([1, 1, 1])
+    us_limit = int(u1.slider("初篩檔數（全美股強勢前 N 檔）", 15, 100, 35, 5))
+    us_dvol_m = float(u2.number_input("最小日成交金額 ($M)", value=100.0, min_value=50.0, step=50.0))
+    only_good = u3.checkbox("只顯示「✅ 優質期權」", value=False)
+    if st.button("🇺🇸 一鍵掃描全美股期權", type="primary"):
+        prog = st.progress(0.0, text="正在從 TradingView 初篩全美股高流動性動能股...")
+
+        def _cb(done, total, sym):
+            prog.progress(done / max(total, 1), text=f"平行分析選擇權鏈 ({done}/{total})：{sym}")
+
+        us_df, us_summary = scan_us_market_options(
+            eq_now, cfg.risk.risk_per_trade_pct, side=opt_side,
+            limit=us_limit, min_dvol=us_dvol_m * 1e6,
+            opt_cfg=opt_cfg, only_qualified=only_good, progress_cb=_cb,
+        )
+        prog.empty()
+        st.session_state["us_opt_df"] = us_df
+        st.session_state["us_opt_summary"] = us_summary
+
+    if "us_opt_summary" in st.session_state:
+        st.info(st.session_state["us_opt_summary"])
+    if "us_opt_df" in st.session_state and len(st.session_state["us_opt_df"]):
+        st.dataframe(st.session_state["us_opt_df"], use_container_width=True, hide_index=True)
+
+    st.divider()
+    st.markdown("#### 2️⃣ 自訂多檔候選股期權橫向比較")
     multi_in = st.text_input("比較標的（逗號分隔，預設帶入最新掃描前 5 檔）", value=default_multi)
-    if st.button("⚖️ 開始多檔期權比較", type="primary"):
+    if st.button("⚖️ 開始自訂多檔期權比較"):
         syms_m = [s.strip().upper() for s in multi_in.split(",") if s.strip()][:10]
         with st.spinner(f"正在抓取 {len(syms_m)} 檔即時選擇權鏈與計算 Greeks..."):
             mdf = compare_multi_symbol_options(syms_m, eq_now, cfg.risk.risk_per_trade_pct,
@@ -331,8 +358,13 @@ with tabs[4]:
             st.warning("無法取得期權資料，請確認標的代號與網路連線。")
 
     st.divider()
-    st.markdown("#### 2️⃣ 單一標的深度比較：正股 vs ITM / ATM / OTM 期權")
-    s_opts = opt_ranked + [s for s in ["NVDA", "PLTR", "APP", "NET", "CELH", "AXON", "QQQ"] if s not in opt_ranked]
+    st.markdown("#### 3️⃣ 單一標的深度比較：正股 vs ITM / ATM / OTM 期權")
+    us_top_syms = (list(st.session_state["us_opt_df"]["symbol"].head(15))
+                   if "us_opt_df" in st.session_state and len(st.session_state["us_opt_df"]) else [])
+    s_opts = []
+    for sym in us_top_syms + opt_ranked + ["NVDA", "PLTR", "APP", "NET", "CELH", "AXON", "QQQ"]:
+        if sym not in s_opts:
+            s_opts.append(sym)
     sc1, sc2, sc3 = st.columns([2, 2, 1])
     pick_sym = sc1.selectbox("選擇標的", s_opts, index=0, key="opt_pick")
     custom_sym = sc2.text_input("或手動輸入代號", value="", key="opt_custom")

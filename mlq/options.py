@@ -419,3 +419,144 @@ def compare_multi_symbol_options(symbols: list[str], equity: float, risk_pct: fl
     if len(out) and "品質分" in out.columns:
         out = out.sort_values("品質分", ascending=False).reset_index(drop=True)
     return out
+
+
+def tradingview_option_universe(side: str = "long", limit: int = 40,
+                                min_dvol: float = 1e8, min_wvol: float = 3.5) -> pd.DataFrame:
+    """
+    從全美股（NYSE / NASDAQ / AMEX）透過 TradingView Screener 初篩高流動性動能股
+    作為全美股期權掃描池（高成交金額標的才具備緊密 Bid-Ask Spread 與高 OI）。
+    """
+    import requests
+
+    cols = ["name", "exchange", "close", "market_cap_basic", "Value.Traded",
+            "Volatility.W", "Perf.1M", "Perf.3M"]
+    trend_filter = ({"left": "close", "operation": "greater", "right": "EMA20"}
+                    if side == "long" else
+                    {"left": "close", "operation": "less", "right": "EMA20"})
+    payload = {
+        "filter": [
+            {"left": "exchange", "operation": "in_range", "right": ["NYSE", "NASDAQ", "AMEX"]},
+            {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
+            {"left": "close", "operation": "egreater", "right": 5.0},
+            {"left": "market_cap_basic", "operation": "egreater", "right": 5e8},
+            {"left": "Value.Traded", "operation": "egreater", "right": min_dvol},
+            {"left": "Volatility.W", "operation": "egreater", "right": min_wvol},
+            trend_filter,
+        ],
+        "options": {"lang": "en"},
+        "markets": ["america"],
+        "symbols": {"query": {"types": []}, "tickers": []},
+        "columns": cols,
+        "sort": {"sortBy": "Perf.1M", "sortOrder": "desc" if side == "long" else "asc"},
+        "range": [0, int(limit)],
+    }
+    resp = requests.post("https://scanner.tradingview.com/america/scan", json=payload, timeout=20)
+    resp.raise_for_status()
+    rows = [item["d"] for item in resp.json().get("data", [])]
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(rows, columns=cols).rename(columns={
+        "name": "symbol", "market_cap_basic": "market_cap",
+        "Value.Traded": "dvol", "Volatility.W": "wvol_pct",
+        "Perf.1M": "perf_1m", "Perf.3M": "perf_3m",
+    })
+    return df.drop_duplicates(subset=["symbol"])
+
+
+def scan_us_market_options(equity: float, risk_pct: float, side: str = "long",
+                           limit: int = 35, min_dvol: float = 1e8,
+                           opt_cfg: OptionEvalConfig | None = None,
+                           only_qualified: bool = False,
+                           progress_cb=None) -> tuple[pd.DataFrame, str]:
+    """
+    全美股期權掃描：
+      1. TradingView Screener 從全美股篩出高流動性動能股前 N 檔
+      2. 多執行緒平行抓取每檔即時選擇權鏈、計算 Greeks / Spread% / IV-HV / 品質分
+      3. 排出全美股最適合波段期權操作的標的與最佳合約
+    """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    c = opt_cfg or OptionEvalConfig()
+    tv_df = tradingview_option_universe(side=side, limit=limit, min_dvol=min_dvol)
+    if tv_df.empty:
+        return pd.DataFrame(), "全美股初篩目前無符合條件標的。"
+
+    tv_meta = tv_df.set_index("symbol").to_dict("index")
+    syms = list(tv_df["symbol"].astype(str))
+    one_r = equity * (risk_pct / 100.0)
+
+    def _eval_one(sym: str) -> dict | None:
+        meta = tv_meta.get(sym, {})
+        df = fetch_option_candidates(sym, side=side, opt_cfg=c)
+        if df.empty:
+            return None
+        b = df.iloc[0]
+        cost1 = float(b["contract_cost"])
+        verdict = "✅ 優質期權"
+        if b["spread_pct"] > 8.0 or b["oi"] < c.min_oi:
+            verdict = "⚠️ 流動性差→做正股"
+        elif pd.notna(b["iv_hv"]) and b["iv_hv"] >= 1.35:
+            verdict = "⚠️ IV偏貴→做正股"
+        elif cost1 > one_r * 3.0:
+            verdict = "⚠️ 單口超1R→做正股"
+        return {
+            "symbol": sym,
+            "交易所": meta.get("exchange", ""),
+            "現價": b["spot"],
+            "1M漲幅%": round(float(meta.get("perf_1m", 0) or 0), 1),
+            "3M漲幅%": round(float(meta.get("perf_3m", 0) or 0), 1),
+            "最佳合約": f"{b['expiration']} {b['strike']:g}{b['type'][0]}",
+            "類型": b["bucket"],
+            "DTE": int(b["dte"]),
+            "1口成本($)": cost1,
+            "Spread%": b["spread_pct"],
+            "OI": int(b["oi"]),
+            "IV%": b["iv_pct"],
+            "IV/HV": b["iv_hv"] if pd.notna(b["iv_hv"]) else np.nan,
+            "Delta": b["delta"],
+            "槓桿": b["leverage"],
+            "每日Theta%": b["theta_pct_day"],
+            "品質分": b["score"],
+            "建議": verdict,
+        }
+
+    results = []
+    done = 0
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futs = {ex.submit(_eval_one, s): s for s in syms}
+        for fut in as_completed(futs):
+            done += 1
+            if progress_cb:
+                progress_cb(done, len(syms), futs[fut])
+            try:
+                rec = fut.result()
+                if rec:
+                    results.append(rec)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("期權掃描 %s 失敗：%s", futs[fut], exc)
+
+    if not results:
+        return pd.DataFrame(), f"已掃描全美股初篩 {len(syms)} 檔，但未取得可用期權鏈。"
+
+    out = pd.DataFrame(results).sort_values(["品質分", "1M漲幅%"], ascending=[False, False]).reset_index(drop=True)
+    if only_qualified:
+        out = out[out["建議"] == "✅ 優質期權"].reset_index(drop=True)
+
+    good = out[out["建議"] == "✅ 優質期權"]
+    lines = [
+        f"🇺🇸 **全美股期權掃描完成**：初篩 {len(syms)} 檔高流動性動能股 → 取得 {len(results)} 檔有效選擇權鏈，其中 **{len(good)} 檔**符合優質期權條件（帳戶 1R = `${one_r:,.0f}`）。"
+    ]
+    if len(good):
+        top3 = "、".join(
+            f"`{r['symbol']}` ({r['最佳合約']}｜品質分 {r['品質分']}｜Spread {r['Spread%']}%｜槓桿 {r['槓桿']}x)"
+            for _, r in good.head(3).iterrows()
+        )
+        lines.append(f"🏆 **全美股期權首選前 3**：{top3}")
+    elif len(out):
+        top = out.iloc[0]
+        lines.append(
+            f"🛡️ 目前無同時通過所有嚴格門檻（含單口成本 ≤ 3×1R）之合約；最高分為 `{top['symbol']}`（{top['最佳合約']}｜品質分 {top['品質分']}｜{top['建議']}）。"
+        )
+    return out, "\n".join(lines)
+

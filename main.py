@@ -172,11 +172,19 @@ def cmd_options(args, cfg):
         compare_multi_symbol_options,
         compare_stock_vs_options,
         fetch_option_candidates,
+        scan_us_market_options,
     )
     eng = TradingEngine(cfg)
     eq = eng.broker.get_equity()
-    syms = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     ocfg = OptionEvalConfig(min_dte=args.min_dte, max_dte=args.max_dte)
+    if args.us or not args.symbols:
+        df, summary = scan_us_market_options(eq, cfg.risk.risk_per_trade_pct, side=args.side,
+                                             limit=args.limit, opt_cfg=ocfg)
+        print(summary, "\n")
+        if len(df):
+            print(df.head(20).to_string(index=False))
+        return
+    syms = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     if len(syms) == 1:
         chain = fetch_option_candidates(syms[0], side=args.side, opt_cfg=ocfg)
         comp = compare_stock_vs_options(chain, eq, cfg.risk.risk_per_trade_pct,
@@ -248,8 +256,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--out", default="data/backtest", help="輸出資料夾")
     s.set_defaults(func=cmd_backtest)
 
-    s = sub.add_parser("options", help="正股 vs 期權比較，或多檔候選股期權橫向比較")
-    s.add_argument("symbols", help="單一標的（如 NVDA）或多檔逗號分隔（如 CELH,AXON,NET）")
+    s = sub.add_parser("options", help="全美股期權掃描、多檔橫向比較，或單一標的正股 vs 期權")
+    s.add_argument("symbols", nargs="?", default="", help="留空或加 --us 即掃描全美股；也可指定 NVDA 或 CELH,AXON,NET")
+    s.add_argument("--us", action="store_true", help="掃描全美股期權")
+    s.add_argument("--limit", type=int, default=35, help="全美股初篩檔數（預設 35）")
     s.add_argument("--side", default="long", choices=["long", "short"])
     s.add_argument("--stop-pct", type=float, default=2.5, help="假設正股止損距離 %")
     s.add_argument("--min-dte", type=int, default=25)
