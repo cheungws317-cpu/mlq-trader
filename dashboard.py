@@ -37,13 +37,15 @@ st.title("MLQ Trader — Martin Luk × Qullamaggie 半自動交易系統")
 st.warning(DISCLAIMER)
 
 
-def render_tv_chart(symbol: str, interval: str = "D", height: int = 560) -> None:
+def render_tv_chart(symbol: str, interval: str = "D", height: int = 660) -> None:
     """內嵌 TradingView Advanced Chart，預載 EMA 9 / 21 / 50（不使用 RSI/MACD/KD）。"""
     sym = symbol.strip().upper()
     if not sym:
         return
     widget_cfg = {
-        "autosize": True,
+        "autosize": False,
+        "width": "100%",
+        "height": height,
         "symbol": sym,
         "interval": interval,
         "timezone": "America/New_York",
@@ -53,6 +55,7 @@ def render_tv_chart(symbol: str, interval: str = "D", height: int = 560) -> None
         "allow_symbol_change": True,
         "calendar": False,
         "hide_side_toolbar": False,
+        "withdateranges": True,
         "studies": [
             {"id": "MAExp@tv-basicstudies", "inputs": {"length": 9}},
             {"id": "MAExp@tv-basicstudies", "inputs": {"length": 21}},
@@ -60,16 +63,28 @@ def render_tv_chart(symbol: str, interval: str = "D", height: int = 560) -> None
         ],
         "support_host": "https://www.tradingview.com",
     }
+    if interval == "D":
+        widget_cfg["range"] = "6M"
     html = f"""
-    <div class="tradingview-widget-container" style="height:{height}px;width:100%;">
-      <div class="tradingview-widget-container__widget" style="height:calc(100% - 24px);width:100%;"></div>
-      <script type="text/javascript"
-        src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-        {json.dumps(widget_cfg)}
-      </script>
-    </div>
+    <!doctype html>
+    <html>
+    <head>
+      <style>
+        html, body {{ margin: 0; padding: 0; width: 100%; height: {height}px; overflow: hidden; background: transparent; }}
+      </style>
+    </head>
+    <body>
+      <div class="tradingview-widget-container" style="height:{height}px;width:100%;">
+        <div class="tradingview-widget-container__widget" style="height:{height}px;width:100%;"></div>
+        <script type="text/javascript"
+          src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
+          {json.dumps(widget_cfg)}
+        </script>
+      </div>
+    </body>
+    </html>
     """
-    components.html(html, height=height)
+    components.html(html, height=height + 10)
 
 
 def render_tv_quote(symbol: str, height: int = 115) -> None:
@@ -253,7 +268,7 @@ with tabs[3]:
         tf_map = {"日線 (D)": "D", "1 小時 (60m)": "60", "15 分 (15m)": "15", "5 分 (5m)": "5", "1 分 (1m)": "1"}
         if advice["ranked"]:
             st.markdown("#### 🎯 明日優先關注排名（內嵌 TradingView 即時報價與圖表，等盤中觸發才買）")
-            rc1, rc2 = st.columns([1, 1])
+            rc1, rc2, rc3 = st.columns([1, 1, 1])
             rank_tf_label = rc1.selectbox("排名圖表週期", list(tf_map.keys()), index=0, key="rank_tv_tf")
             expand_mode = rc2.selectbox(
                 "預設展開圖表",
@@ -261,6 +276,7 @@ with tabs[3]:
                 index=0,
                 key="rank_tv_expand",
             )
+            chart_h = int(rc3.selectbox("圖表高度 (px)", [560, 660, 780, 900], index=1, key="rank_tv_h"))
             expand_n = {"前 3 名": 3, "前 1 名": 1, "全部展開": 999, "全部摺疊": 0}[expand_mode]
 
             for r in advice["ranked"]:
@@ -282,7 +298,7 @@ with tabs[3]:
                         f"📈 {r.symbol} TradingView 即時圖表（{rank_tf_label}｜EMA 9/21/50）",
                         expanded=(r.rank <= expand_n),
                     ):
-                        render_tv_chart(tv_sym, interval=tf_map[rank_tf_label], height=480)
+                        render_tv_chart(tv_sym, interval=tf_map[rank_tf_label], height=chart_h)
 
         c_wait, c_skip = st.columns(2)
         with c_wait:
