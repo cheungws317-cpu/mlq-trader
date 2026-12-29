@@ -13,7 +13,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from mlq import DISCLAIMER
-from mlq.advisor import build_advice
+from mlq.advisor import annotate_leading_levels, build_advice
 from mlq.backtest import Backtester
 from mlq.config import load_config, save_config
 from mlq.data import load_universe, make_provider
@@ -290,6 +290,13 @@ with tabs[3]:
                     stat_col.metric("綜合評分", f"{r.score:.1f}", f"止損上限 ≤ {r.stop_cap_pct}%")
                     # 即時報價條（TradingView Single Quote）
                     render_tv_quote(tv_sym, height=110)
+                    # 參考進場 / 止損 / 止盈目標價位
+                    m1, m2, m3, m4, m5 = st.columns(5)
+                    m1.metric("參考進場價", f"${r.entry_ref:.2f}")
+                    m2.metric("參考止損價", f"${r.stop_price:.2f}", f"-{r.stop_pct:.2f}%", delta_color="inverse")
+                    m3.metric("止盈 3R (減碼15%)", f"${r.tp_3r:.2f}", f"+{r.stop_pct * 3:.1f}%")
+                    m4.metric("止盈 5R", f"${r.tp_5r:.2f}", f"+{r.stop_pct * 5:.1f}%")
+                    m5.metric("止盈 10R / 9EMA", f"${r.tp_10r:.2f}", f"9EMA ${r.trail_ema9:.2f}")
                     st.markdown(f"**盤中觸發條件**：{r.trigger_text}")
                     st.markdown("**入選原因**：" + "；".join(r.reasons))
                     if r.cautions:
@@ -299,6 +306,13 @@ with tabs[3]:
                         expanded=(r.rank <= expand_n),
                     ):
                         render_tv_chart(tv_sym, interval=tf_map[rank_tf_label], height=chart_h)
+
+        # 全強勢股每檔止損與止盈總表
+        if len(leading_df):
+            st.subheader("🎯 強勢股止損與止盈價位總表（每檔股票）")
+            st.caption("止損遵循硬上限 min(3%, 0.5×ADR)；達 3R 且乖離過大先減碼 15%，剩餘倉位以日線 9 EMA（大波段 21 EMA）移動止損。")
+            annotated_leading = annotate_leading_levels(leading_df, cfg, setups)
+            st.dataframe(annotated_leading, use_container_width=True, hide_index=True)
 
         c_wait, c_skip = st.columns(2)
         with c_wait:
@@ -336,18 +350,10 @@ with tabs[3]:
     tf_map = {"日線 (D)": "D", "1 小時 (60m)": "60", "15 分 (15m)": "15", "5 分 (5m)": "5", "1 分 (1m)": "1"}
     tf_label = tc3.selectbox("週期", list(tf_map.keys()), index=0)
     active_sym = custom.strip().upper() or picked
-    render_tv_chart(active_sym, interval=tf_map[tf_label], height=600)
+    render_tv_chart(active_sym, interval=tf_map[tf_label], height=660)
 
-    with st.expander("📋 展開原始掃描數據與所有設置明細"):
-        if len(leading_df):
-            st.subheader("最新強勢股掃描結果（原始數據）")
-            front = [c for c in ["symbol", "category", "rs_score", "close", "perf_1w", "perf_1m",
-                                 "perf_3m", "perf_6m", "adr_pct", "ema9", "ema21", "ema50", "ema150"]
-                     if c in leading_df.columns]
-            rest = [c for c in leading_df.columns if c not in front]
-            st.dataframe(leading_df[front + rest], use_container_width=True)
+    with st.expander("📋 展開所有日線設置原始明細"):
         if setups:
-            st.subheader(f"待觸發日線設置明細（{len(setups)}）")
             st.dataframe(pd.DataFrame([{
                 "symbol": s.symbol, "setup": s.setup, "side": s.side,
                 "adr%": round(s.adr_pct, 1), "levels": str(s.display_levels), "notes": " | ".join(s.notes),

@@ -284,8 +284,15 @@ def test_advisor_ranking_and_comparison():
     ]
     adv = build_advice(cfg, metrics, setups, metrics, {"score": 3, "multiplier": 1.0, "allow_longs": True})
     assert adv["ranked"][0].symbol == "CELH"
+    assert adv["ranked"][0].stop_price < adv["ranked"][0].entry_ref < adv["ranked"][0].tp_3r < adv["ranked"][0].tp_5r
     assert "NET" in set(adv["wait_pullback"]["symbol"])
     assert "IONQ" in set(adv["skip_list"]["symbol"])
+
+    from mlq.advisor import annotate_leading_levels
+    ann = annotate_leading_levels(metrics, cfg, setups)
+    assert {"參考進場", "止損價", "止損%", "止盈3R(減碼15%)", "止盈5R", "止盈10R"} <= set(ann.columns)
+    assert (ann["止損價"] < ann["參考進場"]).all()
+    assert (ann["止盈3R(減碼15%)"] > ann["參考進場"]).all()
 
 
 def test_options_bs_and_comparison():

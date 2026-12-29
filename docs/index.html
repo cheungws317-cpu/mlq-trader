@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MLQ Trader — Martin Luk × Qullamaggie 全美股掃描與止損/止盈面板</title>
+  <style>
+    :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --green:#3fb950; --red:#f85149; --blue:#58a6ff; --amber:#d29922; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans TC",sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    .wrap { max-width:1380px; margin:0 auto; padding:20px; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:16px; }
+    h1 { margin:0; font-size:1.5rem; }
+    .meta { color:var(--muted); font-size:0.9rem; }
+    .disclaimer { background:#2d2209; border:1px solid var(--amber); color:#f2cc60; padding:12px 16px; border-radius:8px; font-size:0.9rem; margin-bottom:18px; }
+    .summary { background:#112238; border:1px solid #1f6feb; padding:14px 18px; border-radius:10px; margin-bottom:22px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:18px; }
+    .card-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+    .card h3 { margin:0; font-size:1.2rem; }
+    .ticker { background:#21262d; padding:2px 8px; border-radius:6px; color:var(--blue); font-family:monospace; }
+    .badge { background:#1f6feb33; color:var(--blue); padding:2px 8px; border-radius:6px; font-size:0.8rem; margin-left:6px; }
+    .trend { color:var(--muted); font-size:0.9rem; margin-left:8px; font-weight:normal; }
+    .score-box { text-align:right; }
+    .score-num { font-size:1.6rem; font-weight:700; color:var(--green); line-height:1.1; }
+    .score-sub { font-size:0.8rem; color:var(--muted); }
+    .tv-quote { margin:8px 0; }
+    .levels-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; margin:12px 0; }
+    .lv { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+    .lv .k { display:block; font-size:0.78rem; color:var(--muted); }
+    .lv .v { font-size:1.1rem; font-weight:700; }
+    .lv.stop .v { color:var(--red); }
+    .lv.tp .v { color:var(--green); }
+    .caution { background:#3b1d1d; border-left:3px solid var(--red); padding:8px 12px; border-radius:6px; margin:8px 0; font-size:0.9rem; }
+    details.chart-wrap { margin-top:10px; border:1px solid var(--border); border-radius:8px; padding:8px 12px; background:#0d1117; }
+    details.chart-wrap summary { cursor:pointer; font-weight:600; color:var(--blue); }
+    .tv-chart-box { margin-top:10px; }
+    .section { margin-top:28px; }
+    .search { width:100%; max-width:340px; padding:8px 12px; border-radius:8px; border:1px solid var(--border); background:var(--panel); color:var(--text); margin-bottom:10px; }
+    .tbl-scroll { overflow-x:auto; border:1px solid var(--border); border-radius:10px; }
+    table { width:100%; border-collapse:collapse; font-size:0.88rem; }
+    th, td { padding:9px 11px; border-bottom:1px solid var(--border); text-align:left; white-space:nowrap; }
+    th { background:#21262d; position:sticky; top:0; }
+    tr:hover { background:#1f242c; }
+    .red { color:var(--red); font-weight:600; }
+    .green { color:var(--green); font-weight:600; }
+    .sym-btn { background:#1f6feb33; color:var(--blue); border:1px solid #1f6feb66; border-radius:6px; padding:3px 9px; cursor:pointer; font-weight:700; }
+    .sym-btn:hover { background:#1f6feb; color:#fff; }
+    .two-col { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:16px; }
+    .muted { color:var(--muted); }
+    #quick-chart-panel { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px; margin-top:16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>MLQ Trader — Martin Luk × Qullamaggie 全美股掃描與止損／止盈面板</h1>
+        <div class="meta">範圍：全美股 TradingView Screener（NYSE/NASDAQ/AMEX 初篩 10 檔） ｜ 市場分數：+1（風險乘數 ×0.562）｜ 更新時間：2026-12-29 14:52 UTC</div>
+      </div>
+    </header>
+    <div class="disclaimer">⚠️ 此系統僅為教育與研究用途。Martin Luk 與 Qullamaggie 的策略高度依賴人工判斷市場環境與選股品質，完全自動化執行難度極高。建議以「半自動」方式使用：掃描 + 訊號提醒 + 自動計算倉位與下單建議，最終下單需人工確認或在嚴格風控的自動模式下執行。過去績效不代表未來，交易有重大虧損風險。</div>
+    <div class="summary">⚠️ 市場環境分數 `+1`，建議自動將單筆風險縮減為 `×0.562`。<br>🏆 **目前最符合策略規則的首選：`MRNA`**（綜合評分 `7.0`｜四線多頭排列 (9&gt;21&gt;50&gt;150)）。<br>   • 進場觸發：【突破】突破昨日高點 245.32 或 5 分鐘開盤區間高點 (ORH) 進場<br>   • 止損硬上限：`≤ 3.0%`（沒觸發或開盤跳空過遠導致止損超標就放棄）<br>🚫 雖在漲幅榜但屬空頭反彈（建議跳過）：CRML、IONQ、CRWV、BE、MP。</div>
+
+    <section class="section">
+      <h2>🎯 明日優先關注排名（含即時報價、止損價、3R/5R/10R 止盈價與 TradingView 圖表）</h2>
+      
+        <article class="card">
+          <div class="card-head">
+            <div>
+              <h3>🥇 #1 <span class="ticker">MRNA</span>
+                <span class="badge">BREAKOUT</span>
+                <span class="trend">四線多頭排列 (9&gt;21&gt;50&gt;150)</span>
+              </h3>
+            </div>
+            <div class="score-box">
+              <div class="score-num">7.0</div>
+              <div class="score-sub">綜合評分｜止損上限 ≤ 3.0%</div>
+            </div>
+          </div>
+          <div class="tv-quote">
+            <div class="tradingview-widget-container">
+              <div class="tradingview-widget-container__widget"></div>
+              <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-single-quote.js" async>{"symbol": "NASDAQ:MRNA", "width": "100%", "isTransparent": true, "colorTheme": "dark", "locale": "zh_TW"}</script>
+            </div>
+          </div>
+          <div class="levels-grid">
+            <div class="lv"><span class="k">參考進場價</span><span class="v">$245.32</span></div>
+            <div class="lv stop"><span class="k">參考止損價</span><span class="v">$242.68 <small>(-1.08%)</small></span></div>
+            <div class="lv tp"><span class="k">止盈 3R (減碼15%)</span><span class="v">$253.24 <small>(+3.2%)</small></span></div>
+            <div class="lv tp"><span class="k">止盈 5R</span><span class="v">$258.51 <small>(+5.4%)</small></span></div>
+            <div class="lv tp"><span class="k">止盈 10R / 9EMA</span><span class="v">$271.71 <small>(9EMA $242.68)</small></span></div>
+          </div>
+          <p class="trigger"><strong>盤中觸發條件：</strong>【突破】突破昨日高點 245.32 或 5 分鐘開盤區間高點 (ORH) 進場</p>
+          <p class="reasons"><strong>入選原因：</strong>標準四線多頭排列，上方幾乎無套牢壓力；1M/3M/6M 全面正報酬 (+6.9% / +20.1% / +248.9%)；整理 8 天，前段漲幅 57%；近 3 日平均振幅 5.1% (ADR 7.1%)</p>
+          
+          <details class="chart-wrap" open>
+            <summary>📈 展開 / 收合 MRNA TradingView 即時圖表（日線 6M｜EMA 9/21/50）</summary>
+            <div class="tv-chart-box">
+              <div class="tradingview-widget-container" style="height:620px;width:100%;">
+                <div class="tradingview-widget-container__widget" style="height:620px;width:100%;"></div>
+                <script type="text/javascript" src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>{"autosize": false, "width": "100%", "height": 620, "symbol": "NASDAQ:MRNA", "interval": "D", "range": "6M", "timezone": "America/New_York", "theme": "dark", "style": "1", "locale": "zh_TW", "allow_symbol_change": true, "withdateranges": true, "hide_side_toolbar": false, "studies": [{"id": "MAExp@tv-basicstudies", "inputs": {"length": 9}}, {"id": "MAExp@tv-basicstudies", "inputs": {"length": 21}}, {"id": "MAExp@tv-basicstudies", "inputs": {"length": 50}}], "support_host": "https://www.tradingview.com"}</script>
+              </div>
+            </div>
+          </details>
+        </article>
+        
+    </section>
+
+    <section class="section">
+      <h2>📊 全強勢股止損與止盈價位總表（點擊代號立即切換下方大圖）</h2>
+      <input class="search" id="symFilter" placeholder="輸入股票代號篩選（例如 NVDA、BB、CELH）..." oninput="filterRows()" />
+      <div class="tbl-scroll">
+        <table id="leadTable">
+          <thead><tr><th>symbol</th><th>category</th><th>close</th><th>參考進場</th><th>止損價</th><th>止損%</th><th>止盈3R(減碼15%)</th><th>止盈5R</th><th>止盈10R</th><th>9EMA移損</th><th>21EMA移損</th><th>perf_1m</th><th>perf_3m</th><th>adr_pct</th><th>rs_score</th></tr></thead>
+          <tbody><tr data-sym="crml"><td><button class="sym-btn" onclick="openChart('NASDAQ:CRML')">CRML</button></td><td>Mediocre</td><td>4.28</td><td>4.28</td><td class="red">$4.15</td><td>3.00</td><td class="green">$4.66</td><td class="green">$4.92</td><td class="green">$5.56</td><td>3.09</td><td>3.08</td><td>43.06</td><td>-42.04</td><td>14.49</td><td>60.00</td></tr><tr data-sym="ionq"><td><button class="sym-btn" onclick="openChart('NYSE:IONQ')">IONQ</button></td><td>Mediocre</td><td>34.00</td><td>34.00</td><td class="red">$32.98</td><td>3.00</td><td class="green">$37.06</td><td class="green">$39.10</td><td class="green">$44.20</td><td>32.04</td><td>31.14</td><td>36.16</td><td>-22.57</td><td>9.11</td><td>60.00</td></tr><tr data-sym="crwv"><td><button class="sym-btn" onclick="openChart('NASDAQ:CRWV')">CRWV</button></td><td>Mediocre</td><td>59.46</td><td>59.46</td><td class="red">$57.68</td><td>3.00</td><td class="green">$64.82</td><td class="green">$68.38</td><td class="green">$77.30</td><td>54.56</td><td>51.71</td><td>34.69</td><td>-30.80</td><td>7.94</td><td>53.33</td></tr><tr data-sym="be"><td><button class="sym-btn" onclick="openChart('NYSE:BE')">BE</button></td><td>Mediocre</td><td>217.69</td><td>217.69</td><td class="red">$211.16</td><td>3.00</td><td class="green">$237.28</td><td class="green">$250.34</td><td class="green">$283.00</td><td>209.45</td><td>202.40</td><td>33.54</td><td>-25.26</td><td>6.09</td><td>60.00</td></tr><tr data-sym="mp"><td><button class="sym-btn" onclick="openChart('NYSE:MP')">MP</button></td><td>Mediocre</td><td>43.68</td><td>43.68</td><td class="red">$42.37</td><td>3.00</td><td class="green">$47.61</td><td class="green">$50.23</td><td class="green">$56.78</td><td>39.73</td><td>38.23</td><td>21.98</td><td>-3.85</td><td>7.97</td><td>80.00</td></tr><tr data-sym="usar"><td><button class="sym-btn" onclick="openChart('NASDAQ:USAR')">USAR</button></td><td>Lagging</td><td>7.66</td><td>7.66</td><td class="red">$7.44</td><td>3.00</td><td class="green">$8.35</td><td class="green">$8.81</td><td class="green">$9.96</td><td>6.26</td><td>6.37</td><td>14.32</td><td>-45.54</td><td>12.04</td><td>40.00</td></tr><tr data-sym="iren"><td><button class="sym-btn" onclick="openChart('NASDAQ:IREN')">IREN</button></td><td>Lagging</td><td>14.72</td><td>14.72</td><td class="red">$14.28</td><td>3.00</td><td class="green">$16.05</td><td class="green">$16.93</td><td class="green">$19.14</td><td>13.60</td><td>14.17</td><td>8.19</td><td>-64.42</td><td>9.51</td><td>24.44</td></tr><tr data-sym="mrna"><td><button class="sym-btn" onclick="openChart('NASDAQ:MRNA')">MRNA</button></td><td>Mediocre</td><td>244.32</td><td>245.32</td><td class="red">$242.68</td><td>1.08</td><td class="green">$253.24</td><td class="green">$258.51</td><td class="green">$271.71</td><td>242.68</td><td>239.38</td><td>6.86</td><td>20.08</td><td>7.11</td><td>68.89</td></tr></tbody>
+        </table>
+      </div>
+      <div id="quick-chart-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong id="quickTitle">📈 互動大圖：NASDAQ:MRNA（EMA 9 / 21 / 50）</strong>
+          <select id="quickTf" onchange="reloadQuickChart()" style="background:#0d1117;color:#e6edf3;border:1px solid #30363d;padding:5px 10px;border-radius:6px;">
+            <option value="D" selected>日線 (D)</option>
+            <option value="60">1 小時 (60m)</option>
+            <option value="15">15 分 (15m)</option>
+            <option value="5">5 分 (5m)</option>
+          </select>
+        </div>
+        <div id="quickChartContainer" style="height:660px;width:100%;"></div>
+      </div>
+    </section>
+
+    <section class="section two-col">
+      <div>
+        <h3>⏳ 強勢但乖離過大（勿追高，等 3~7 天回調）</h3>
+        <p class="muted">目前無資料。</p>
+      </div>
+      <div>
+        <h3>🚫 建議跳過（空頭反彈／低於主要均線）</h3>
+        <div class='tbl-scroll'><table><thead><tr><th>symbol</th><th>close</th><th>perf_1m%</th><th>perf_3m%</th><th>跳過原因</th></tr></thead><tbody><tr><td>CRML</td><td>4.28</td><td>43.10</td><td>-42.00</td><td>低於 150 EMA (6.15)、3M -42.0%、6M -58.3%（空頭反彈，上方壓力重）</td></tr><tr><td>IONQ</td><td>34.00</td><td>36.20</td><td>-22.60</td><td>低於 150 EMA (36.49)、3M -22.6%、6M -36.2%（空頭反彈，上方壓力重）</td></tr><tr><td>CRWV</td><td>59.46</td><td>34.70</td><td>-30.80</td><td>低於 150 EMA (70.27)、3M -30.8%、6M -40.3%（空頭反彈，上方壓力重）</td></tr><tr><td>BE</td><td>217.69</td><td>33.50</td><td>-25.30</td><td>3M -25.3%、6M -28.1%（空頭反彈，上方壓力重）</td></tr><tr><td>MP</td><td>43.68</td><td>22.00</td><td>-3.90</td><td>低於 150 EMA (45.36)、3M -3.9%、6M -22.0%（空頭反彈，上方壓力重）</td></tr><tr><td>USAR</td><td>7.66</td><td>14.30</td><td>-45.50</td><td>低於 50 EMA (7.94)、低於 150 EMA (12.44)、3M -45.5%、6M -64.5%（空頭反彈，上方壓力重）</td></tr><tr><td>IREN</td><td>14.72</td><td>8.20</td><td>-64.40</td><td>低於 50 EMA (18.81)、低於 150 EMA (30.34)、3M -64.4%、6M -67.8%（空頭反彈，上方壓力重）</td></tr></tbody></table></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let currentSym = "NASDAQ:MRNA";
+    function openChart(sym) {
+      currentSym = sym;
+      reloadQuickChart();
+      document.getElementById('quick-chart-panel').scrollIntoView({behavior:'smooth'});
+    }
+    function reloadQuickChart() {
+      const tf = document.getElementById('quickTf').value;
+      document.getElementById('quickTitle').textContent = '📈 互動大圖：' + currentSym + '（EMA 9 / 21 / 50）';
+      const box = document.getElementById('quickChartContainer');
+      box.innerHTML = '';
+      const wrap = document.createElement('div');
+      wrap.className = 'tradingview-widget-container';
+      wrap.style.height = '660px';
+      wrap.style.width = '100%';
+      const w = document.createElement('div');
+      w.className = 'tradingview-widget-container__widget';
+      w.style.height = '660px';
+      w.style.width = '100%';
+      const s = document.createElement('script');
+      s.type = 'text/javascript';
+      s.async = true;
+      s.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+      const cfg = {
+        autosize: false, width: '100%', height: 660, symbol: currentSym,
+        interval: tf, timezone: 'America/New_York', theme: 'dark', style: '1',
+        locale: 'zh_TW', allow_symbol_change: true, withdateranges: true,
+        hide_side_toolbar: false,
+        studies: [
+          {id: 'MAExp@tv-basicstudies', inputs: {length: 9}},
+          {id: 'MAExp@tv-basicstudies', inputs: {length: 21}},
+          {id: 'MAExp@tv-basicstudies', inputs: {length: 50}}
+        ],
+        support_host: 'https://www.tradingview.com'
+      };
+      if (tf === 'D') cfg.range = '6M';
+      s.text = JSON.stringify(cfg);
+      wrap.appendChild(w);
+      wrap.appendChild(s);
+      box.appendChild(wrap);
+    }
+    function filterRows() {
+      const q = document.getElementById('symFilter').value.trim().toLowerCase();
+      document.querySelectorAll('#leadTable tbody tr').forEach(tr => {
+        tr.style.display = (!q || tr.dataset.sym.includes(q)) ? '' : 'none';
+      });
+    }
+    reloadQuickChart();
+  </script>
+</body>
+</html>
