@@ -72,6 +72,38 @@ def render_tv_chart(symbol: str, interval: str = "D", height: int = 560) -> None
     components.html(html, height=height)
 
 
+def render_tv_quote(symbol: str, height: int = 115) -> None:
+    """內嵌 TradingView Single Quote 即時報價條（即時價、漲跌額與漲跌幅）。"""
+    sym = symbol.strip().upper()
+    if not sym:
+        return
+    widget_cfg = {
+        "symbol": sym,
+        "width": "100%",
+        "isTransparent": True,
+        "colorTheme": "dark",
+        "locale": "zh_TW",
+    }
+    html = f"""
+    <div class="tradingview-widget-container" style="width:100%;">
+      <div class="tradingview-widget-container__widget"></div>
+      <script type="text/javascript"
+        src="https://s3.tradingview.com/external-embedding/embed-widget-single-quote.js" async>
+        {json.dumps(widget_cfg)}
+      </script>
+    </div>
+    """
+    components.html(html, height=height)
+
+
+def tv_symbol(sym: str, exchanges: dict | None = None) -> str:
+    s = sym.strip().upper()
+    if ":" in s or not exchanges:
+        return s
+    ex = exchanges.get(s)
+    return f"{ex}:{s}" if ex else s
+
+
 cfg = load_config(CONFIG_PATH)
 engine = TradingEngine(cfg)
 
@@ -217,9 +249,22 @@ with tabs[3]:
         st.info(advice["summary"])
 
         medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        exchanges_map = engine.journal.get_kv("last_exchanges", {}) or {}
+        tf_map = {"日線 (D)": "D", "1 小時 (60m)": "60", "15 分 (15m)": "15", "5 分 (5m)": "5", "1 分 (1m)": "1"}
         if advice["ranked"]:
-            st.markdown("#### 🎯 明日優先關注排名（有符合買法設置，等盤中觸發才買）")
+            st.markdown("#### 🎯 明日優先關注排名（內嵌 TradingView 即時報價與圖表，等盤中觸發才買）")
+            rc1, rc2 = st.columns([1, 1])
+            rank_tf_label = rc1.selectbox("排名圖表週期", list(tf_map.keys()), index=0, key="rank_tv_tf")
+            expand_mode = rc2.selectbox(
+                "預設展開圖表",
+                ["前 3 名", "前 1 名", "全部展開", "全部摺疊"],
+                index=0,
+                key="rank_tv_expand",
+            )
+            expand_n = {"前 3 名": 3, "前 1 名": 1, "全部展開": 999, "全部摺疊": 0}[expand_mode]
+
             for r in advice["ranked"]:
+                tv_sym = tv_symbol(r.symbol, exchanges_map)
                 with st.container(border=True):
                     head_col, stat_col = st.columns([3, 1])
                     head_col.markdown(
@@ -227,10 +272,17 @@ with tabs[3]:
                         f"`{' + '.join(s.upper() for s in r.setups)}` ｜ {r.trend_label}"
                     )
                     stat_col.metric("綜合評分", f"{r.score:.1f}", f"止損上限 ≤ {r.stop_cap_pct}%")
+                    # 即時報價條（TradingView Single Quote）
+                    render_tv_quote(tv_sym, height=110)
                     st.markdown(f"**盤中觸發條件**：{r.trigger_text}")
                     st.markdown("**入選原因**：" + "；".join(r.reasons))
                     if r.cautions:
                         st.warning("**注意風險**：" + "；".join(r.cautions))
+                    with st.expander(
+                        f"📈 {r.symbol} TradingView 即時圖表（{rank_tf_label}｜EMA 9/21/50）",
+                        expanded=(r.rank <= expand_n),
+                    ):
+                        render_tv_chart(tv_sym, interval=tf_map[rank_tf_label], height=480)
 
         c_wait, c_skip = st.columns(2)
         with c_wait:

@@ -111,6 +111,8 @@ class TradingEngine:
         self.journal.set_kv("active_setups", [self._setup_to_dict(s) for s in setups])
         self.journal.set_kv("last_breadth", breadth)
         self.journal.set_kv("last_scan_scope", scope)
+        if exchanges:
+            self.journal.set_kv("last_exchanges", exchanges)
 
         self.notifier.send(
             "每日掃描完成",
